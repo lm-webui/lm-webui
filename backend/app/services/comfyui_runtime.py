@@ -60,12 +60,9 @@ def checkpoints_dir() -> Path:
     return engine_dir() / "models" / "checkpoints"
 
 
-def qwen_models_dir(kind: str) -> Path:
-    return engine_dir() / "models" / {
-        "diffusion": "diffusion_models",
-        "text_encoder": "text_encoders",
-        "vae": "vae",
-    }[kind]
+def models_dir(kind: str) -> Path:
+    from app.services.comfyui_models.common import SUBDIRS
+    return engine_dir() / "models" / SUBDIRS[kind]
 
 
 def venv_python() -> Path:
@@ -328,104 +325,19 @@ class ComfyUIRuntime:
 
 # ── Model catalog ─────────────────────────────────────────────────────────
 #
-# The single source of truth for "which image model can I pick". Both the download route
-# (routes/comfyui.py) and the generation path (services/local_image.py) read this. They used
-# to hold independent ideas of the filename — generation built `"sdxl" + ".safetensors"` while
-# the only preset installed `sd_xl_base_1.0.safetensors`, so every run failed validation.
-#
-# `filename` is the literal name ComfyUI sees in models/checkpoints and is what goes into the
-# graph's ckpt_name. `default_*` are the sampler settings that suit each family.
-MODEL_CATALOG: Dict[str, Dict] = {
-    "sdxl": {
-        "name": "SDXL Base 1.0",
-        "filename": "sd_xl_base_1.0.safetensors",
-        "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors",
-        "size": "~6.9 GB",
-        "default_width": 1024,
-        "default_height": 1024,
-        "default_steps": 25,
-    },
-    "sd15": {
-        "name": "Stable Diffusion 1.5",
-        "filename": "v1-5-pruned-emaonly.safetensors",
-        "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors",
-        "size": "~4 GB",
-        "default_width": 512,
-        "default_height": 512,
-        "default_steps": 25,
-    },
-    "qwen-image-2.1-q4": {
-        "name": "Qwen Image 2.1 (Q4_K_M)", "qwen": True,
-        "filename": "qwen-image-2.1-Q4_K_M.gguf", "size": "~4.60 GB",
-        "url": "https://huggingface.co/abenzerps/Qwen-Image-2.1-GGUF/resolve/main/qwen-image-2.1-Q4_K_M.gguf",
-        "default_width": 1024, "default_height": 1024, "default_steps": 25,
-    },
-    "qwen-image-2.1-q5": {
-        "name": "Qwen Image 2.1 (Q5_K_M)", "qwen": True,
-        "filename": "qwen-image-2.1-Q5_K_M.gguf", "size": "~5.22 GB",
-        "url": "https://huggingface.co/abenzerps/Qwen-Image-2.1-GGUF/resolve/main/qwen-image-2.1-Q5_K_M.gguf",
-        "default_width": 1024, "default_height": 1024, "default_steps": 25,
-    },
-    "qwen-image-2.1-q6": {
-        "name": "Qwen Image 2.1 (Q6_K)", "qwen": True,
-        "filename": "qwen-image-2.1-Q6_K.gguf", "size": "~5.88 GB",
-        "url": "https://huggingface.co/abenzerps/Qwen-Image-2.1-GGUF/resolve/main/qwen-image-2.1-Q6_K.gguf",
-        "default_width": 1024, "default_height": 1024, "default_steps": 25,
-    },
-}
-
-QWEN_ASSETS: Dict[str, Dict] = {
-    "qwen-image-text-encoder": {
-        "name": "Qwen Image 2.1 text encoder", "filename": "qwen3vl_8b_int8_convrot.safetensors",
-        "url": "https://huggingface.co/abenzerps/Qwen-Image-2.1-GGUF/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
-        "kind": "text_encoder", "size": "~9.35 GB",
-    },
-    "qwen-image-vae": {
-        "name": "Qwen Image 2.1 VAE", "filename": "qwen_image_2.1_vae_bf16.safetensors",
-        "url": "https://huggingface.co/abenzerps/Qwen-Image-2.1-GGUF/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
-        "kind": "vae", "size": "~676 MB",
-    },
-}
-
-
-def qwen_asset_entries() -> List[Dict]:
-    assets = list(QWEN_ASSETS.items())
-    assets += [(key, {**value, "kind": "diffusion"}) for key, value in MODEL_CATALOG.items() if value.get("qwen")]
-    return [{"id": key, **value} for key, value in assets]
-
-
-def qwen_missing(model: str) -> List[str]:
-    entry = MODEL_CATALOG.get((model or "").strip().lower())
-    if not entry or not entry.get("qwen"):
-        return []
-    paths = [qwen_models_dir("diffusion") / entry["filename"]]
-    paths += [qwen_models_dir(item["kind"]) / item["filename"] for item in QWEN_ASSETS.values()]
-    return [str(path.relative_to(engine_dir())) for path in paths if not path.is_file()]
-
-
-def available_models() -> List[str]:
-    """Model values the image generator can resolve right now."""
-    models = set(comfyui_runtime.checkpoints())
-    models.update(key for key, entry in MODEL_CATALOG.items()
-                 if entry.get("qwen") and not qwen_missing(key))
-    return sorted(models)
-
-
-def catalog_entries() -> List[Dict]:
-    """Catalog in the shape the presets route/UI expect."""
-    return [{"id": key, **meta} for key, meta in MODEL_CATALOG.items()]
-
-
-def checkpoint_for(model: str) -> Optional[str]:
-    """The checkpoint filename a model key requires, or None if the key is unknown."""
-    entry = MODEL_CATALOG.get((model or "").strip().lower())
-    return entry["filename"] if entry else None
-
+# The single source of truth for "which image model can I pick": one module per family under
+# services/comfyui_models (catalog entries, download assets, workflow graph). Re-exported here
+# so routes/comfyui.py and local_image.py keep importing from one place.
+from app.services.comfyui_models import (  # noqa: E402
+    MODEL_ASSETS, MODEL_CATALOG, asset_entries, available_models, build_workflow,
+    catalog_entries, checkpoint_for, model_missing,
+)
 
 # ── Install ───────────────────────────────────────────────────────────────
 
 REPO = "https://github.com/comfyanonymous/ComfyUI"
-REPO_REF = "v0.37.0"
+# MiniMax H3 (nodes_minimax_h3.py) needs >= v0.45; install() re-checks-out this tag on reinstall.
+REPO_REF = "v0.49.3"
 GGUF_REPO = "https://github.com/city96/ComfyUI-GGUF"
 GGUF_REF = "6ea2651e7df66d7585f6ffee804b20e92fb38b8a"
 TORCH_PACKAGES = "torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0"

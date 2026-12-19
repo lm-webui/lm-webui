@@ -58,20 +58,65 @@ def test_install_route_uses_cpu_wheels_for_vulkan(monkeypatch):
     assert "download.pytorch.org/whl/cpu" in cr._torch_args()
 
 
-def test_qwen_catalog_and_asset_layout(engine):
-    from app.services.local_image import _build_workflow_qwen
+def _params(model: str) -> dict:
+    return {"model": model, "prompt": "test", "seed": 1, "steps": 4, "cfg": 1.0,
+            "width": 512, "height": 512}
 
-    entry = cr.MODEL_CATALOG["qwen-image-2.1-q5"]
-    assert entry["qwen"] is True
-    assert cr.qwen_missing("qwen-image-2.1-q5")
-    graph = _build_workflow_qwen({
-        "model": "qwen-image-2.1-q5", "prompt": "test", "seed": 1,
-        "steps": 4, "cfg": 7, "width": 512, "height": 512,
-    })
-    assert graph["1"]["class_type"] == "UnetLoaderGGUF"
-    assert graph["2"]["class_type"] == "CLIPLoaderGGUF"
-    assert graph["3"]["class_type"] == "VAELoader"
-    assert "CheckpointLoaderSimple" not in {node["class_type"] for node in graph.values()}
+
+def _nodes(model: str) -> dict:
+    """class_type -> node for the model's graph (asserts class_types are unique enough)."""
+    return {n["class_type"]: n for n in cr.build_workflow(model, _params(model)).values()}
+
+
+def test_family_catalog_layout(engine):
+    entry = cr.MODEL_CATALOG["qwen-image-2.1-turbo"]
+    assert entry["family"] == "qwen"
+    assert cr.model_missing("qwen-image-2.1-turbo")
+    graph = cr.build_workflow("qwen-image-2.1-turbo", _params("qwen-image-2.1-turbo"))
+    assert entry["default_steps"] == 8 and entry["default_cfg"] == 1.0
+    assert {n["class_type"] for n in graph.values()} >= {"UNETLoader", "CLIPLoader", "VAELoader"}
+    assert "CheckpointLoaderSimple" not in {n["class_type"] for n in graph.values()}
+
+
+def test_each_family_builds_its_expected_graph(engine):
+    expected = {
+        "krea-2-turbo": {"UNETLoader", "CLIPLoader", "VAELoader", "KSampler", "EmptyLatentImage"},
+        "flux-2-klein-4b": {"UNETLoader", "CLIPLoader", "CFGGuider", "ConditioningZeroOut",
+                            "Flux2Scheduler", "EmptyFlux2LatentImage", "SamplerCustomAdvanced"},
+        "hunyuan-image-2.1": {"UNETLoader", "DualCLIPLoader", "EmptyHunyuanImageLatent", "KSampler"},
+        "minimax-h3-image": {"UNETLoader", "CLIPLoader", "MiniMaxH3ImageConditioning",
+                             "ConditioningZeroOut", "KSampler"},
+        "moss-image": {"UNETLoader", "CLIPLoader", "VAELoader", "EmptyFlux2LatentImage", "KSampler"},
+    }
+    clip_types = {"krea-2-turbo": "krea2", "flux-2-klein-4b": "flux2", "minimax-h3-image": "minimax",
+                  "moss-image": "moss_image"}
+    for model, want in expected.items():
+        nodes = _nodes(model)
+        assert want <= set(nodes), model
+        assert cr.MODEL_CATALOG[model]["family"]
+        if model in clip_types:
+            assert nodes["CLIPLoader"]["inputs"]["type"] == clip_types[model]
+    assert _nodes("hunyuan-image-2.1")["DualCLIPLoader"]["inputs"]["type"] == "hunyuan_image"
+    assert _nodes("moss-image")["KSampler"]["inputs"]["sampler_name"] == "er_sde"
+    mm = _nodes("minimax-h3-image")
+    cond_id = next(k for k, v in cr.build_workflow("minimax-h3-image", _params("minimax-h3-image")).items()
+                   if v["class_type"] == "MiniMaxH3ImageConditioning")
+    assert mm["KSampler"]["inputs"]["positive"] == [cond_id, 0]
+    assert mm["KSampler"]["inputs"]["latent_image"] == [cond_id, 1]
+
+
+def test_model_missing_lists_only_its_own_files(engine):
+    ids = [a["id"] for a in cr.asset_entries()]
+    assert len(ids) == len(set(ids)) == 13
+    for key, entry in cr.MODEL_CATALOG.items():
+        missing = cr.model_missing(key)
+        if not entry.get("family"):
+            assert missing == []
+            continue
+        own = {cr.MODEL_ASSETS[aid]["filename"] for aid in entry["assets"]}
+        assert Path(missing[0]).name == entry["filename"]
+        assert {Path(m).name for m in missing[1:]} == own
+        assert len(missing) == 1 + len(entry["assets"])
 
 
 # ── State ─────────────────────────────────────────────────────────────────
@@ -204,18 +249,33 @@ def test_catalog_filenames_match_what_the_downloader_installs():
     assert route_catalog is cr.MODEL_CATALOG
 
     for key, entry in cr.MODEL_CATALOG.items():
-        if entry.get("qwen"):
-            assert entry["filename"].endswith(".gguf")
-            continue
-        assert entry["filename"].endswith((".safetensors", ".ckpt"))
+        assert entry["filename"].endswith(".safetensors")
         assert entry["url"].endswith(entry["filename"])
         assert cr.checkpoint_for(key) == entry["filename"]
+    for asset in cr.MODEL_ASSETS.values():
+        assert asset["filename"].endswith(".safetensors")
+        assert asset["url"].endswith(asset["filename"])
 
 
-def test_available_models_only_includes_installed_checkpoints_or_complete_qwen(engine):
+def test_available_models_only_includes_installed_checkpoints_or_complete_families(engine):
     (cr.checkpoints_dir()).mkdir(parents=True, exist_ok=True)
     (cr.checkpoints_dir() / "majicmixRealistic_v7.safetensors").write_text("x")
     assert cr.available_models() == ["majicmixRealistic_v7.safetensors"]
+
+    # A diffusion model only becomes available once its diffusion file AND all assets exist.
+    entry = cr.MODEL_CATALOG["minimax-h3-image"]
+    cr.models_dir("diffusion").mkdir(parents=True, exist_ok=True)
+    (cr.models_dir("diffusion") / entry["filename"]).write_text("x")
+    assert "minimax-h3-image" not in cr.available_models()
+    for asset in cr.asset_entries():
+        if asset["id"] in entry["assets"]:
+            cr.models_dir(asset["kind"]).mkdir(parents=True, exist_ok=True)
+            (cr.models_dir(asset["kind"]) / asset["filename"]).write_text("x")
+    assert "minimax-h3-image" in cr.available_models()
+
+
+def test_repo_ref_supports_minimax_h3():
+    assert cr.REPO_REF >= "v0.45"  # string compare works for v0.xx tags
 
 
 def test_checkpoint_for_is_case_insensitive_and_rejects_unknown():
@@ -225,27 +285,15 @@ def test_checkpoint_for_is_case_insensitive_and_rejects_unknown():
 
 
 def test_image_request_parameters_reach_all_local_workflows():
-    from app.models.schemas import ChatRequest
-    from app.services.local_image import _build_workflow, _build_workflow_qwen
-
-    request = ChatRequest(
-        message="test", provider="comfyui", model="sdxl",
-        steps=13, seed=123, size="512x768",
-    )
-    params = {
-        "model": request.model, "prompt": request.message, "steps": request.steps,
-        "seed": request.seed, "cfg": 7, "width": 512, "height": 768,
-        "ckpt_name": cr.MODEL_CATALOG["sdxl"]["filename"],
-    }
-    assert _build_workflow(params)["3"]["inputs"]["steps"] == 13
-    assert _build_workflow(params)["3"]["inputs"]["seed"] == 123
-
-    for model in ("sd15", "qwen-image-2.1-q5"):
-        params["model"] = model
-        graph = (_build_workflow_qwen if model.startswith("qwen") else _build_workflow)(params)
-        sampler = graph["6" if model.startswith("qwen") else "3"]["inputs"]
-        assert sampler["steps"] == 13
-        assert sampler["seed"] == 123
+    params = {"prompt": "test", "steps": 13, "seed": 123, "cfg": 7,
+              "width": 512, "height": 768}
+    for model, sampler_id in (("sdxl", "3"), ("sd15", "3"), ("qwen-image-2.1-turbo", "7"),
+                              ("krea-2-turbo", "7"), ("hunyuan-image-2.1", "7"),
+                              ("minimax-h3-image", "6"), ("moss-image", "7")):
+        sampler = cr.build_workflow(model, params)[sampler_id]["inputs"]
+        assert sampler["steps"] == 13 and sampler["seed"] == 123, model
+    flux = cr.build_workflow("flux-2-klein-4b", params)
+    assert flux["9"]["inputs"]["steps"] == 13 and flux["7"]["inputs"]["noise_seed"] == 123
 
 
 # ── Generation-path helpers ───────────────────────────────────────────────

@@ -373,7 +373,7 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
       const res = await authFetch("/api/comfyui/presets");
       setComfyPresets([
         ...(res?.presets || []),
-        ...(res?.qwen_assets || []).map((asset: any) => ({ ...asset, asset: true })),
+        ...(res?.assets || []).map((asset: any) => ({ ...asset, asset: true })),
       ]);
     } catch {
       toast.error("Failed to load diffusion model presets");

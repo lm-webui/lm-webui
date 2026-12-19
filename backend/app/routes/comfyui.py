@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 
 from app.services.gguf_downloader import gguf_downloader
 from app.services.comfyui_runtime import (
-    MODEL_CATALOG, QWEN_ASSETS, catalog_entries, qwen_asset_entries, qwen_models_dir,
+    MODEL_CATALOG, asset_entries, catalog_entries, models_dir,
     checkpoints_dir, comfyui_runtime,
 )
 from app.core.error_handlers import safe_path
@@ -32,7 +32,7 @@ async def list_presets(_: dict = Depends(require_permission("models.install"))):
     Read from the same catalog the generation path resolves against, so a downloaded
     preset is always the file the workflow will ask for.
     """
-    return {"presets": catalog_entries(), "qwen_assets": qwen_asset_entries()}
+    return {"presets": catalog_entries(), "assets": asset_entries()}
 
 
 @router.get("/checkpoints")
@@ -104,17 +104,17 @@ async def start_download(
     filename = (req.get("filename") or "").strip()
 
     if asset_id:
-        asset = next((a for a in qwen_asset_entries() if a["id"] == asset_id), None)
+        asset = next((a for a in asset_entries() if a["id"] == asset_id), None)
         if not asset:
             raise HTTPException(status_code=400, detail=f"Unknown asset_id: {asset_id}")
         url, filename = asset["url"], asset["filename"]
-        target_dir = qwen_models_dir(asset["kind"])
+        target_dir = models_dir(asset["kind"])
     elif model_id:
         preset = MODEL_CATALOG.get(model_id)
         if not preset:
             raise HTTPException(status_code=400, detail=f"Unknown model_id: {model_id}")
         url, filename = preset["url"], preset["filename"]
-        target_dir = qwen_models_dir("diffusion") if preset.get("qwen") else checkpoints_dir()
+        target_dir = models_dir("diffusion") if preset.get("family") else checkpoints_dir()
     elif url and filename:
         if not filename.lower().endswith(ALLOWED_CHECKPOINT_EXTS):
             raise HTTPException(
