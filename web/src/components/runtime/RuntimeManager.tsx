@@ -89,8 +89,9 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
   const [comfyuiStatus, setComfyuiStatus] = useState<ComfyuiStatus | null>(null);
   const [comfyuiInstall, setComfyuiInstall] = useState<ComfyuiInstallState | null>(null);
   const [comfyDownloadOpen, setComfyDownloadOpen] = useState(false);
-  const [comfyPresets, setComfyPresets] = useState<any[]>([]);
-  const [comfyProgress, setComfyProgress] = useState<Record<string, number>>({});
+  const [comfyModels, setComfyModels] = useState<any[]>([]);
+  // Live status of the one running bundle task (aggregate progress + per-file lines).
+  const [comfyTask, setComfyTask] = useState<any | null>(null);
   const [comfyDownloading, setComfyDownloading] = useState<string | null>(null);
   const [applyingConfig, setApplyingConfig] = useState(false);
   const [gpuInfo, setGpuInfo] = useState<any>(null);
@@ -367,43 +368,53 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
     }
   };
 
-  const openComfyDownload = async () => {
-    setComfyDownloadOpen(true);
+  const fmtGB = (bytes: number) => {
+    const gb = (bytes || 0) / 1e9;
+    return gb >= 10 ? `${gb.toFixed(1)} GB` : `${gb.toFixed(2)} GB`;
+  };
+
+  const loadComfyModels = async () => {
     try {
       const res = await authFetch("/api/comfyui/presets");
-      setComfyPresets([
-        ...(res?.presets || []),
-        ...(res?.assets || []).map((asset: any) => ({ ...asset, asset: true })),
-      ]);
+      setComfyModels(res?.models || []);
     } catch {
       toast.error("Failed to load diffusion model presets");
     }
   };
 
-  const downloadComfyModel = async (preset: any) => {
-    setComfyDownloading(preset.id);
-    setComfyProgress((p) => ({ ...p, [preset.id]: 0 }));
+  const openComfyDownload = async () => {
+    setComfyDownloadOpen(true);
+    await loadComfyModels();
+  };
+
+  const downloadComfyModel = async (m: any) => {
+    setComfyDownloading(m.id);
+    setComfyTask({
+      progress: 0,
+      files: (m.files || []).map((f: any) => ({ ...f, status: f.installed ? "exists" : "pending", progress: f.installed ? 100 : 0 })),
+    });
     try {
       const res = await authFetch("/api/comfyui/download", {
         method: "POST",
-        body: JSON.stringify(preset.asset ? { asset_id: preset.id } : { model_id: preset.id }),
+        body: JSON.stringify({ model_id: m.id }),
       });
       const { task_id } = res;
       const poll = setInterval(async () => {
         try {
           const s = await authFetch(`/api/models/download/status/${task_id}`);
-          const pct = s.progress || 0;
-          setComfyProgress((p) => ({ ...p, [preset.id]: pct }));
-          if (s.status === "completed" || s.status === "exists") {
+          setComfyTask(s);
+          if (s.status === "completed") {
             clearInterval(poll);
             setComfyDownloading(null);
-            toast.success(s.status === "exists" ? "Model already exists" : "Model downloaded");
-            // Refresh so the running-engine view lists the new checkpoint.
+            setComfyTask(null);
+            toast.success(`${m.name} downloaded`);
             void fetchComfyuiStatus();
+            void loadComfyModels();
           } else if (s.status === "failed" || s.status === "cancelled") {
             clearInterval(poll);
             setComfyDownloading(null);
             toast.error(s.error || "Download failed");
+            void loadComfyModels();
           }
         } catch {
           clearInterval(poll);
@@ -413,7 +424,16 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
       }, 800);
     } catch (e: any) {
       setComfyDownloading(null);
+      setComfyTask(null);
       toast.error(e.message || "Download failed");
+    }
+  };
+
+  const cancelComfyDownload = async (taskId: string) => {
+    try {
+      await authFetch(`/api/comfyui/download/${taskId}/cancel`, { method: "POST" });
+    } catch {
+      toast.error("Failed to cancel download");
     }
   };
 
@@ -647,37 +667,72 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
 
         {/* Image-gen UI checkpoint download */}
         <Dialog open={comfyDownloadOpen} onOpenChange={setComfyDownloadOpen}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>Download Image-Gen model</DialogTitle>
               <DialogDescription>
-                Downloads image models and Qwen Image dependencies into the managed ComfyUI folders.
+                Each model downloads its diffusion weights, text encoder and VAE together into the managed ComfyUI folders.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-2 max-h-72 overflow-y-auto">
-              {comfyPresets.length === 0 ? (
+            <div className="space-y-2 max-h-96 overflow-y-auto">
+              {comfyModels.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No presets available.</p>
               ) : (
-                comfyPresets.map((p) => {
-                  const progress = comfyProgress[p.id];
-                  const isActive = comfyDownloading === p.id;
-                  const done = progress !== undefined && progress >= 100;
+                comfyModels.map((m) => {
+                  const isActive = comfyDownloading === m.id;
+                  const task = isActive ? comfyTask : null;
+                  const progress = task?.progress ?? 0;
+                  const files: any[] = task?.files || m.files || [];
+                  const taskId: string | undefined = task?.task_id;
                   return (
-                    <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border p-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{p.name}</div>
-                        <div className="text-xs text-muted-foreground">{p.filename} · {p.size}</div>
-                        {isActive && (
-                          <div className="mt-1 h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
-                            <div className="h-full rounded-full bg-zinc-500 transition-all" style={{ width: `${Math.max(progress || 0, 2)}%` }} />
+                    <div key={m.id} className="rounded-lg border p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium truncate">{m.name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {fmtGB(m.size_bytes)} total · {m.files.length} files
+                            {!m.installed && m.missing_bytes > 0 && m.missing_bytes < m.size_bytes
+                              ? ` · ${fmtGB(m.missing_bytes)} to resume`
+                              : ""}
                           </div>
+                        </div>
+                        {m.installed ? (
+                          <span className="text-xs font-medium text-green-600 shrink-0">Installed</span>
+                        ) : isActive ? (
+                          <Button size="sm" variant="outline" className="shrink-0"
+                            onClick={() => taskId && cancelComfyDownload(taskId)}>
+                            Cancel · {Math.round(progress)}%
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" className="shrink-0 gap-1"
+                            onClick={() => downloadComfyModel(m)} disabled={comfyDownloading !== null}>
+                            <Download className="h-3 w-3" />
+                            {m.missing_bytes > 0 && m.missing_bytes < m.size_bytes ? "Resume" : "Download"}
+                          </Button>
                         )}
                       </div>
-                      <Button size="sm" variant="outline" className="shrink-0 gap-1"
-                        onClick={() => downloadComfyModel(p)} disabled={comfyDownloading !== null}>
-                        {isActive ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                        {isActive ? `${Math.round(progress || 0)}%` : done ? "Done" : "Download"}
-                      </Button>
+                      {isActive && (
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
+                            <div className="h-full rounded-full bg-zinc-500 transition-all"
+                              style={{ width: `${Math.max(progress, 2)}%` }} />
+                          </div>
+                          <div className="grid gap-0.5">
+                            {files.map((f: any) => (
+                              <div key={f.filename} className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                                <span className="truncate">{f.filename}</span>
+                                <span className="shrink-0">
+                                  {f.status === "completed" || f.status === "exists"
+                                    ? "✓"
+                                    : f.status === "failed"
+                                      ? `failed${f.attempts ? ` (${f.attempts})` : ""}`
+                                      : `${Math.round(f.progress || 0)}%`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })

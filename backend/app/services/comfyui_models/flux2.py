@@ -8,7 +8,7 @@ _REPO = "https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main"
 MODELS = {
     "flux-2-klein-4b": {
         "name": "Flux 2 Klein 4B", "family": "flux2",
-        "filename": "flux-2-klein-4b.safetensors", "size": "~7.75 GB",
+        "filename": "flux-2-klein-4b.safetensors", "size": "~7.75 GB", "size_bytes": 7750000000,
         "url": f"{_REPO}/split_files/diffusion_models/flux-2-klein-4b.safetensors",
         "default_width": 1024, "default_height": 1024, "default_steps": 4, "default_cfg": 1.0,
         "default_scheduler": "simple",
@@ -20,12 +20,12 @@ ASSETS = {
     "flux2-text-encoder": {
         "name": "Flux 2 Klein text encoder", "filename": "qwen_3_4b.safetensors",
         "url": f"{_REPO}/split_files/text_encoders/qwen_3_4b.safetensors",
-        "kind": "text_encoder", "slot": "text_encoder", "size": "~8.04 GB",
+        "kind": "text_encoder", "slot": "text_encoder", "size": "~8.04 GB", "size_bytes": 8040000000,
     },
     "flux2-vae": {
         "name": "Flux 2 Klein VAE", "filename": "flux2-vae.safetensors",
         "url": f"{_REPO}/split_files/vae/flux2-vae.safetensors",
-        "kind": "vae", "slot": "vae", "size": "~336 MB",
+        "kind": "vae", "slot": "vae", "size": "~336 MB", "size_bytes": 336000000,
     },
 }
 

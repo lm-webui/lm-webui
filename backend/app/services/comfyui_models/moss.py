@@ -10,7 +10,7 @@ _REPO = "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main"
 MODELS = {
     "moss-image": {
         "name": "MOSS Image (SFT INT8)", "family": "moss",
-        "filename": "moss_image_sft_int8_convrot.safetensors", "size": "~5.41 GB",
+        "filename": "moss_image_sft_int8_convrot.safetensors", "size": "~5.41 GB", "size_bytes": 5410000000,
         "url": f"{_REPO}/diffusion_models/moss_image_sft_int8_convrot.safetensors",
         "default_width": 1024, "default_height": 1024, "default_steps": 25, "default_cfg": 2.5,
         "default_scheduler": "simple",
@@ -22,12 +22,12 @@ ASSETS = {
     "moss-text-encoder": {
         "name": "MOSS Image text encoder", "filename": "qwen3.5_9b_int8_convrot.safetensors",
         "url": f"{_REPO}/text_encoders/qwen3.5_9b_int8_convrot.safetensors",
-        "kind": "text_encoder", "slot": "text_encoder", "size": "~9.75 GB",
+        "kind": "text_encoder", "slot": "text_encoder", "size": "~9.75 GB", "size_bytes": 9750000000,
     },
     "moss-vae": {
         "name": "MOSS Image VAE", "filename": "flux2-vae_small.safetensors",
         "url": f"{_REPO}/vae/flux2-vae_small.safetensors",
-        "kind": "vae", "slot": "vae", "size": "~0.25 GB",
+        "kind": "vae", "slot": "vae", "size": "~0.25 GB", "size_bytes": 250000000,
     },
 }
 

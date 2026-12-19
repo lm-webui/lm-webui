@@ -41,29 +41,87 @@ def asset_entries() -> List[Dict]:
     return [{"id": key, **value} for key, value in MODEL_ASSETS.items()]
 
 
-def model_missing(model: str) -> List[str]:
+def _file_path(kind: str, filename: str) -> Path:
+    if kind == "checkpoint":
+        from app.services.comfyui_runtime import checkpoints_dir
+        return checkpoints_dir() / filename
+    return _models_dir(kind) / filename
+
+
+def model_files(model: str) -> List[Dict]:
+    """Every file a model needs, in download order, with its ComfyUI target folder.
+
+    Diffusion model first, then its companion assets (text encoder(s), VAE) — each family
+    module's `assets` list. sd models are a single checkpoint.
+    """
     entry = MODEL_CATALOG.get((model or "").strip().lower())
-    if not entry or not entry.get("family"):
+    if not entry:
         return []
-    paths = [_models_dir("diffusion") / entry["filename"]]
-    paths += [_models_dir(MODEL_ASSETS[aid]["kind"]) / MODEL_ASSETS[aid]["filename"]
-              for aid in entry.get("assets", [])]
+    out: List[Dict] = []
+
+    def add(kind: str, name: str, meta: Dict) -> None:
+        path = _file_path(kind, meta["filename"])
+        out.append({
+            "kind": kind, "name": name, "filename": meta["filename"], "url": meta["url"],
+            "size": meta["size"], "size_bytes": meta.get("size_bytes", 0),
+            "target_dir": str(path.parent), "installed": path.is_file(),
+        })
+
+    if entry.get("family"):
+        add("diffusion", entry["name"], entry)
+        for aid in entry.get("assets", []):
+            asset = MODEL_ASSETS[aid]
+            add(asset["kind"], asset["name"], asset)
+    else:
+        add("checkpoint", entry["name"], entry)
+    return out
+
+
+def model_missing(model: str) -> List[str]:
+    if not MODEL_CATALOG.get((model or "").strip().lower()):
+        return []
     base = _engine_dir()
-    return [str(path.relative_to(base)) for path in paths if not path.is_file()]
+    return [str((Path(f["target_dir"]) / f["filename"]).relative_to(base))
+            for f in model_files(model) if not f["installed"]]
 
 
 def available_models() -> List[str]:
     """Model values the image generator can resolve right now."""
     from app.services.comfyui_runtime import comfyui_runtime
     models = set(comfyui_runtime.checkpoints())
-    models.update(key for key, entry in MODEL_CATALOG.items()
-                 if entry.get("family") and not model_missing(key))
+    models.update(key for key in MODEL_CATALOG if not model_missing(key))
     return sorted(models)
 
 
 def catalog_entries() -> List[Dict]:
     """Catalog in the shape the presets route/UI expect."""
     return [{"id": key, **meta} for key, meta in MODEL_CATALOG.items()]
+
+
+def _remaining_bytes(f: Dict) -> int:
+    """Bytes still to fetch for one file: 0 when installed, size minus the `.part` already
+    on disk (resumable) otherwise."""
+    target = Path(f["target_dir"]) / f["filename"]
+    if target.is_file():
+        return 0
+    part = Path(f["target_dir"]) / f"{f['filename']}.part"
+    done = part.stat().st_size if part.is_file() else 0
+    return max(f["size_bytes"] - done, 0)
+
+
+def bundle_entries() -> List[Dict]:
+    """One card per model for the UI: all its files, total size, and how much is left."""
+    out = []
+    for key, entry in MODEL_CATALOG.items():
+        files = model_files(key)
+        total = sum(f["size_bytes"] for f in files)
+        remaining = sum(_remaining_bytes(f) for f in files)
+        out.append({
+            "id": key, "name": entry["name"], "family": entry.get("family"),
+            "size_bytes": total, "missing_bytes": remaining, "installed": remaining == 0,
+            "files": [{k: v for k, v in f.items() if k != "target_dir"} for f in files],
+        })
+    return out
 
 
 def checkpoint_for(model: str) -> Optional[str]:

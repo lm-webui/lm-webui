@@ -1,6 +1,6 @@
 """
 ComfyUI ("Image-Gen") Model Routes
-Preset checkpoint catalog + download into the local ComfyUI models/checkpoints dir.
+Model bundle catalog (diffusion + encoders + VAE) + downloads into the managed ComfyUI model folders.
 Reuses the shared gguf_downloader + progress/status infra (by task_id), so the
 frontend DownloadsProvider and /api/models/download/status/{task_id} work for free.
 """
@@ -9,8 +9,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 
 from app.services.gguf_downloader import gguf_downloader
 from app.services.comfyui_runtime import (
-    MODEL_CATALOG, asset_entries, catalog_entries, models_dir,
-    checkpoints_dir, comfyui_runtime,
+    MODEL_CATALOG, bundle_entries, model_files, checkpoints_dir, comfyui_runtime,
 )
 from app.core.error_handlers import safe_path
 from app.security.auth.dependencies import require_permission
@@ -32,7 +31,7 @@ async def list_presets(_: dict = Depends(require_permission("models.install"))):
     Read from the same catalog the generation path resolves against, so a downloaded
     preset is always the file the workflow will ask for.
     """
-    return {"presets": catalog_entries(), "assets": asset_entries()}
+    return {"models": bundle_entries()}
 
 
 @router.get("/checkpoints")
@@ -82,6 +81,13 @@ async def delete_checkpoint(
     return {"success": True, "filename": target.name}
 
 
+@router.post("/download/{task_id}/cancel")
+async def cancel_download(task_id: str, _: dict = Depends(require_permission("models.install"))):
+    if not gguf_downloader.cancel_download(task_id):
+        raise HTTPException(status_code=404, detail="Unknown download task")
+    return {"status": "cancelling"}
+
+
 @router.post("/download")
 async def start_download(
     req: dict, _: dict = Depends(require_permission("models.install"))
@@ -99,34 +105,35 @@ async def start_download(
     }
     """
     model_id = (req.get("model_id") or "").strip()
-    asset_id = (req.get("asset_id") or "").strip()
     url = (req.get("url") or "").strip()
     filename = (req.get("filename") or "").strip()
 
-    if asset_id:
-        asset = next((a for a in asset_entries() if a["id"] == asset_id), None)
-        if not asset:
-            raise HTTPException(status_code=400, detail=f"Unknown asset_id: {asset_id}")
-        url, filename = asset["url"], asset["filename"]
-        target_dir = models_dir(asset["kind"])
-    elif model_id:
+    if model_id:
         preset = MODEL_CATALOG.get(model_id)
         if not preset:
             raise HTTPException(status_code=400, detail=f"Unknown model_id: {model_id}")
-        url, filename = preset["url"], preset["filename"]
-        target_dir = models_dir("diffusion") if preset.get("family") else checkpoints_dir()
-    elif url and filename:
-        if not filename.lower().endswith(ALLOWED_CHECKPOINT_EXTS):
-            raise HTTPException(
-                status_code=400,
-                detail=f"filename must end with {' or '.join(ALLOWED_CHECKPOINT_EXTS)}",
-            )
-        target_dir = checkpoints_dir()
-    else:
+        files = model_files(model_id)
+        try:
+            task_id = await gguf_downloader.start_bundle(files, preset["name"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            logger.error(f"ComfyUI download start failed: {e}")
+            raise HTTPException(status_code=500, detail="Failed to start download")
+        return {
+            "task_id": task_id,
+            "status": "starting",
+            "websocket_url": f"/api/models/download-ws/{task_id}",
+            "files": [f["filename"] for f in files],
+        }
+    if not (url and filename):
+        raise HTTPException(status_code=400, detail="Provide model_id or both url and filename")
+    if not filename.lower().endswith(ALLOWED_CHECKPOINT_EXTS):
         raise HTTPException(
-            status_code=400, detail="Provide model_id or both url and filename"
+            status_code=400,
+            detail=f"filename must end with {' or '.join(ALLOWED_CHECKPOINT_EXTS)}",
         )
-
+    target_dir = checkpoints_dir()
     try:
         task_id = await gguf_downloader.start_download(url, filename, target_dir)
     except ValueError as e:

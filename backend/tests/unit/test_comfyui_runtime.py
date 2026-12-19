@@ -110,13 +110,10 @@ def test_model_missing_lists_only_its_own_files(engine):
     assert len(ids) == len(set(ids)) == 13
     for key, entry in cr.MODEL_CATALOG.items():
         missing = cr.model_missing(key)
-        if not entry.get("family"):
-            assert missing == []
-            continue
-        own = {cr.MODEL_ASSETS[aid]["filename"] for aid in entry["assets"]}
+        own = {cr.MODEL_ASSETS[aid]["filename"] for aid in entry.get("assets", [])}
         assert Path(missing[0]).name == entry["filename"]
         assert {Path(m).name for m in missing[1:]} == own
-        assert len(missing) == 1 + len(entry["assets"])
+        assert len(missing) == 1 + len(entry.get("assets", []))
 
 
 # ── State ─────────────────────────────────────────────────────────────────
@@ -257,6 +254,30 @@ def test_catalog_filenames_match_what_the_downloader_installs():
         assert asset["url"].endswith(asset["filename"])
 
 
+def test_model_files_and_bundles_follow_comfyui_layout(engine):
+    files = cr.model_files("krea-2-turbo")
+    assert [f["kind"] for f in files] == ["diffusion", "text_encoder", "vae"]
+    dirs = {Path(f["target_dir"]).name for f in files}
+    assert dirs == {"diffusion_models", "text_encoders", "vae"}
+    assert [f["filename"] for f in cr.model_files("sdxl")] == ["sd_xl_base_1.0.safetensors"]
+    assert Path(cr.model_files("sdxl")[0]["target_dir"]).name == "checkpoints"
+
+    for bundle in cr.bundle_entries():
+        assert bundle["size_bytes"] == sum(f["size_bytes"] for f in bundle["files"])
+        assert bundle["installed"] is False and bundle["missing_bytes"] == bundle["size_bytes"]
+
+    # Existing file (and a partial .part) shrink what is left to download.
+    entry = cr.MODEL_CATALOG["krea-2-turbo"]
+    cr.models_dir("vae").mkdir(parents=True, exist_ok=True)
+    vae = next(a for a in cr.asset_entries() if a["id"] == "krea2-vae")
+    (cr.models_dir("vae") / vae["filename"]).write_text("x")
+    cr.models_dir("diffusion").mkdir(parents=True, exist_ok=True)
+    (cr.models_dir("diffusion") / f"{entry['filename']}.part").write_bytes(b"0" * 1000)
+    krea = next(b for b in cr.bundle_entries() if b["id"] == "krea-2-turbo")
+    assert krea["missing_bytes"] == krea["size_bytes"] - vae["size_bytes"] - 1000
+    assert [f["installed"] for f in krea["files"]] == [False, False, True]
+
+
 def test_available_models_only_includes_installed_checkpoints_or_complete_families(engine):
     (cr.checkpoints_dir()).mkdir(parents=True, exist_ok=True)
     (cr.checkpoints_dir() / "majicmixRealistic_v7.safetensors").write_text("x")
@@ -275,7 +296,7 @@ def test_available_models_only_includes_installed_checkpoints_or_complete_famili
 
 
 def test_repo_ref_supports_minimax_h3():
-    assert cr.REPO_REF >= "v0.45"  # string compare works for v0.xx tags
+    assert cr.REPO_REF == "v0.49.3"
 
 
 def test_checkpoint_for_is_case_insensitive_and_rejects_unknown():

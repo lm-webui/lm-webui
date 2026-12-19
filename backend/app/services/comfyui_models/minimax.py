@@ -8,7 +8,7 @@ _REPO = "https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/main"
 MODELS = {
     "minimax-h3-image": {
         "name": "MiniMax H3 Image (INT8)", "family": "minimax",
-        "filename": "minimax_h3_image_pruned_int8_convrot.safetensors", "size": "~20.98 GB",
+        "filename": "minimax_h3_image_pruned_int8_convrot.safetensors", "size": "~20.98 GB", "size_bytes": 20980000000,
         "url": f"{_REPO}/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors",
         "default_width": 1024, "default_height": 1024, "default_steps": 6, "default_cfg": 1.0,
         "default_scheduler": "simple",
@@ -20,12 +20,12 @@ ASSETS = {
     "minimax-text-encoder": {
         "name": "MiniMax H3 Image text encoder", "filename": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
         "url": f"{_REPO}/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
-        "kind": "text_encoder", "slot": "text_encoder", "size": "~27.14 GB",
+        "kind": "text_encoder", "slot": "text_encoder", "size": "~27.14 GB", "size_bytes": 27140000000,
     },
     "minimax-vae": {
         "name": "MiniMax H3 Image VAE", "filename": "minimax_h3_image_vae_fp16.safetensors",
         "url": f"{_REPO}/vae/minimax_h3_image_vae_fp16.safetensors",
-        "kind": "vae", "slot": "vae", "size": "~1.17 GB",
+        "kind": "vae", "slot": "vae", "size": "~1.17 GB", "size_bytes": 1170000000,
     },
 }
 

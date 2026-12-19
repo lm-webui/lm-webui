@@ -30,10 +30,14 @@ DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=
 
 class GGUFDownloadManager:
     """Manages GGUF downloads with WebSocket progress tracking"""
+
+    # Backoff between bundle retry attempts (seconds).
+    RETRY_DELAYS = (2, 5, 10)
     
     def __init__(self):
         self.download_tasks = {}
         self.websocket_connections = {}
+        self._cancel_flags: Dict[str, bool] = {}
         self._semaphore = asyncio.Semaphore(1)  # single-flight: one download at a time
         from app.core.config_manager import get_models_dir
         self.models_dir = get_models_dir() / "gguf"
@@ -138,16 +142,29 @@ class GGUFDownloadManager:
             await self._download_with_progress(task_id, url, filename, target_dir)
 
     async def _download_with_progress(self, task_id: str, url: str, filename: str, target_dir: Optional[Path] = None):
-        """
-        Download file with progress tracking using async I/O
+        """Single-file download: stream into its task dict, then notify websockets."""
+        task = self.download_tasks[task_id]
 
-        Args:
-            task_id: Download task ID
-            url: Download URL
-            filename: Target filename
-            target_dir: Optional target directory; defaults to the text-GGUF dir.
+        async def notify():
+            await self._notify_websockets(task_id)
+
+        await self._fetch_file(task, url, filename, target_dir,
+                               is_cancelled=lambda: self._cancel_flags.get(task_id, False),
+                               notify=notify)
+        await notify()
+
+    async def _fetch_file(self, task: Dict, url: str, filename: str,
+                          target_dir: Optional[Path], is_cancelled=None, notify=None) -> str:
+        """Stream one file into `task` (status/downloaded_bytes/total_bytes/progress/error).
+
+        Returns the final status: "exists" | "completed" | "failed" | "cancelled".
+        Shared by the single-file path and bundle downloads, so resume (`.part` + Range),
+        the size integrity check and the error handling live in one place.
         """
-        # Bound before the try so the failure handler can clean up no matter how early it trips.
+        async def tick():
+            if notify:
+                await notify()
+
         file_path: Optional[Path] = None
         partial_path: Optional[Path] = None
         try:
@@ -155,38 +172,26 @@ class GGUFDownloadManager:
             dest_dir.mkdir(parents=True, exist_ok=True)
             file_path = dest_dir / filename
             partial_path = dest_dir / f"{filename}.part"
-            
-            # Check if file already exists
+
             if file_path.exists():
-                self.download_tasks[task_id].update({
-                    "status": "exists",
-                    "progress": 100,
-                    "error": "File already exists"
-                })
-                await self._notify_websockets(task_id)
-                return
-            
-            # Update status
-            self.download_tasks[task_id].update({
-                "status": "downloading",
-                "progress": 0
-            })
-            await self._notify_websockets(task_id)
-            
-            # Download with progress
+                size = file_path.stat().st_size
+                task.update({"status": "exists", "progress": 100, "downloaded_bytes": size,
+                             "total_bytes": size, "error": None})
+                await tick()
+                return "exists"
+
+            task.update({"status": "downloading", "progress": task.get("progress", 0), "error": None})
+            await tick()
+
             downloaded = partial_path.stat().st_size if partial_path.exists() else 0
             headers = {"Range": f"bytes={downloaded}-"} if downloaded else {}
             async with aiohttp.ClientSession(timeout=DOWNLOAD_TIMEOUT) as session:
                 async with session.get(url, headers=headers) as response:
                     if response.status not in (200, 206):
-                        error_msg = f"Download failed with status {response.status}"
-                        self.download_tasks[task_id].update({
-                            "status": "failed",
-                            "error": error_msg
-                        })
-                        await self._notify_websockets(task_id)
-                        return
-                    
+                        task.update({"status": "failed", "http_status": response.status,
+                                     "error": f"Download failed with status {response.status}"})
+                        return "failed"
+
                     resumed = response.status == 206 and downloaded > 0
                     if not resumed:
                         downloaded = 0
@@ -199,95 +204,151 @@ class GGUFDownloadManager:
                             total_size = 0
                     if not total_size:
                         total_size = int(response.headers.get('content-length', 0)) + downloaded
-                    
-                    self.download_tasks[task_id].update({
-                        "total_bytes": total_size
-                    })
-                    await self._notify_websockets(task_id)
-                    
-                    # Download with progress tracking
+
+                    task.update({"total_bytes": total_size})
+                    await tick()
                     logger.info(f"Download started: {filename} ({total_size // (1024*1024)} MB)")
-                    
-                    # Use aiofiles for non-blocking file write
+
                     async with aiofiles.open(partial_path, 'ab' if resumed else 'wb') as f:
                         chunk_count = 0
-                        last_notified_progress = 0
                         last_notified_bytes = 0
-                        
                         async for chunk in response.content.iter_chunked(8192):
+                            if is_cancelled and is_cancelled():
+                                task.update({"status": "cancelled", "downloaded_bytes": downloaded,
+                                             "total_bytes": total_size, "error": "Download cancelled"})
+                                return "cancelled"
                             if chunk:
                                 await f.write(chunk)
                                 downloaded += len(chunk)
                                 chunk_count += 1
-                                
-                                # Update progress
                                 progress = (downloaded / total_size * 100) if total_size > 0 else 0
-                                self.download_tasks[task_id].update({
-                                    "downloaded_bytes": downloaded,
-                                    "progress": round(progress, 2)
-                                })
-                                
-                                # Send progress updates more frequently
-                                progress_changed = abs(progress - last_notified_progress) >= 1.0
-                                bytes_changed = (downloaded - last_notified_bytes) >= (1 * 1024 * 1024)  # 1MB
-                                
-                                if progress_changed or bytes_changed or chunk_count % 50 == 0:
-                                    # Only log key milestones (25%, 50%, 75%, etc.)
-                                    if progress >= 25 and last_notified_progress < 25:
-                                        logger.info(f"Download progress: 25%")
-                                    elif progress >= 50 and last_notified_progress < 50:
-                                        logger.info(f"Download progress: 50%")
-                                    elif progress >= 75 and last_notified_progress < 75:
-                                        logger.info(f"Download progress: 75%")
-                                    
-                                    await self._notify_websockets(task_id)
-                                    last_notified_progress = progress
+                                task.update({"downloaded_bytes": downloaded, "progress": round(progress, 2)})
+                                if chunk_count == 1 or downloaded - last_notified_bytes >= 1024 * 1024 or chunk_count % 50 == 0:
+                                    await tick()
                                     last_notified_bytes = downloaded
-                    
-                    # Integrity check: a truncated download yields a corrupt GGUF that
-                    # fails to load at runtime. Keep it as .part so the next attempt can resume.
+
                     if total_size > 0 and downloaded != total_size:
-                        error_msg = f"Download incomplete: got {downloaded} bytes, expected {total_size}. Partial file preserved for retry."
+                        error_msg = (f"Download incomplete: got {downloaded} bytes, expected {total_size}. "
+                                     "Partial file preserved for retry.")
                         logger.error(f"{filename}: {error_msg}")
-                        self.download_tasks[task_id].update({
-                            "status": "failed",
-                            "error": error_msg,
-                            "resumable": True,
-                            "downloaded_bytes": downloaded,
-                            "total_bytes": total_size,
-                        })
-                        await self._notify_websockets(task_id)
-                        return
+                        task.update({"status": "failed", "resumable": True, "error": error_msg,
+                                     "downloaded_bytes": downloaded, "total_bytes": total_size})
+                        return "failed"
 
                     logger.info(f"Download completed: {filename}")
 
-            # Publish only after the complete temporary file passes validation.
             partial_path.replace(file_path)
-            # Download completed
             file_size = file_path.stat().st_size
-            self.download_tasks[task_id].update({
-                "status": "completed",
-                "progress": 100,
-                "downloaded_bytes": file_size,
-                "total_bytes": file_size
-            })
-            await self._notify_websockets(task_id)
-            
+            task.update({"status": "completed", "progress": 100,
+                         "downloaded_bytes": file_size, "total_bytes": file_size, "error": None})
+            return "completed"
+
         except Exception as e:
-            # Preserve the .part file so a retry can continue after a dropped connection.
-            # Some aiohttp exceptions stringify to "", which surfaced as a bare
-            # "Download failed: " with no cause. Fall back to the exception class name.
             reason = str(e) or type(e).__name__
             error_msg = f"Download failed: {reason}"
             logger.error(f"Download error for {filename}: {reason}")
-            self.download_tasks[task_id].update({
+            task.update({
                 "status": "failed",
                 "error": error_msg,
                 "resumable": bool(partial_path and partial_path.exists()),
                 "downloaded_bytes": partial_path.stat().st_size if partial_path and partial_path.exists() else 0,
             })
+            return "failed"
+
+    # ── Bundles: one task that fetches every file of a model ──────────────
+
+    async def start_bundle(self, files: list, label: str) -> str:
+        """Start one task that downloads every file (diffusion + encoder + VAE) in order.
+
+        `files`: [{"url", "filename", "target_dir" (Path|str), "size_bytes"}]. Each file is
+        retried up to 3 times on transient errors (resuming from its .part); the task's
+        progress is the byte-weighted aggregate of all its files.
+        """
+        entries = []
+        for f in files:
+            if not self._validate_url(f["url"]):
+                raise ValueError("Invalid download URL. Domain not allowed or resolves to private IP.")
+            target_dir = f.get("target_dir")
+            dest_dir = Path(target_dir) if target_dir else self.models_dir
+            try:
+                safe_path(dest_dir, f["filename"])
+            except ValidationException:
+                raise ValueError(f"Invalid filename: {f['filename']}")
+            size = int(f.get("size_bytes") or 0)
+            entries.append({
+                "url": f["url"], "filename": f["filename"], "target_dir": str(dest_dir),
+                "size_bytes": size, "status": "pending", "progress": 0,
+                "downloaded_bytes": 0, "total_bytes": 0, "attempts": 0, "error": None,
+            })
+
+        task_id = str(uuid.uuid4())
+        total = sum(e["size_bytes"] for e in entries)
+        self.download_tasks[task_id] = {
+            "task_id": task_id, "kind": "bundle", "label": label,
+            "status": "queued",
+            "progress": 0, "downloaded_bytes": 0, "total_bytes": total,
+            "error": None, "files": entries,
+        }
+        asyncio.create_task(self._queued_bundle(task_id))
+        return task_id
+
+    def _aggregate(self, task: Dict):
+        """Recompute the bundle's aggregate progress from its files."""
+        total = 0
+        done = 0
+        for f in task["files"]:
+            f_total = f["total_bytes"] or f["size_bytes"]
+            total += f_total
+            done += f_total if f["status"] in ("completed", "exists") else min(f["downloaded_bytes"], f_total)
+        task["total_bytes"] = total
+        task["downloaded_bytes"] = done
+        task["progress"] = round(done / total * 100, 2) if total > 0 else 0
+
+    async def _queued_bundle(self, task_id: str):
+        async with self._semaphore:
+            task = self.download_tasks[task_id]
+            task.update({"status": "downloading"})
             await self._notify_websockets(task_id)
-    
+
+            async def notify():
+                self._aggregate(task)
+                await self._notify_websockets(task_id)
+
+            for f in task["files"]:
+                if self._cancel_flags.get(task_id):
+                    break
+                status = "failed"
+                for attempt in range(1, 4):
+                    f["attempts"] = attempt
+                    f.pop("http_status", None)
+                    status = await self._fetch_file(
+                        f, f["url"], f["filename"], Path(f["target_dir"]),
+                        is_cancelled=lambda: self._cancel_flags.get(task_id, False),
+                        notify=notify,
+                    )
+                    await notify()
+                    if status in ("completed", "exists", "cancelled"):
+                        break
+                    # Permanent HTTP failures (bad URL, missing/gated file) don't improve on retry.
+                    if f.get("http_status") and f["http_status"] not in (429, 500, 502, 503, 504):
+                        break
+                    if attempt < 3:
+                        logger.warning(f"Retrying {f['filename']} (attempt {attempt + 1}/3): {f.get('error')}")
+                        await asyncio.sleep(self.RETRY_DELAYS[attempt - 1])
+                if status not in ("completed", "exists"):
+                    break
+
+            if self._cancel_flags.get(task_id):
+                task.update({"status": "cancelled", "error": "Download cancelled by user"})
+            elif any(f["status"] not in ("completed", "exists") for f in task["files"]):
+                failed = next(f for f in task["files"] if f["status"] not in ("completed", "exists"))
+                task.update({"status": "failed",
+                             "error": f"{failed['filename']}: {failed.get('error') or 'download failed'}"})
+            else:
+                task.update({"status": "completed", "progress": 100, "error": None})
+            self._aggregate(task)
+            await self._notify_websockets(task_id)
+
     async def _notify_websockets(self, task_id: str):
         """
         Notify all WebSocket connections about download progress
@@ -379,13 +440,12 @@ class GGUFDownloadManager:
             True if task was found and cancelled, False otherwise
         """
         if task_id in self.download_tasks:
-            self.download_tasks[task_id].update({
-                "status": "cancelled",
-                "error": "Download cancelled by user"
-            })
-            
-            # Note: Actual download cancellation would require more complex
-            # async task management. This just marks it as cancelled.
+            self._cancel_flags[task_id] = True
+            task = self.download_tasks[task_id]
+            # A queued task hasn't touched the network yet; mark it now. A running one is
+            # flipped by the chunk loop in _fetch_file as soon as it checks the flag.
+            if task.get("status") in ("queued", "pending"):
+                task.update({"status": "cancelled", "error": "Download cancelled by user"})
             return True
         
         return False
