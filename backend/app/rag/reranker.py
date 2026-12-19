@@ -2,7 +2,8 @@
 Optional second-stage reranker using FlashRank.
 Compresses the Top-N retrieval pool down to the Top-K most relevant passages.
 
-By default uses ``ms-marco-MultiBERT-L-12`` (150 MB, multilingual, cross-encoder).
+By default uses ``ms-marco-MultiBERT-L-12`` (~150 MB, multilingual cross-encoder).
+Use ``ms-marco-MiniLM-L-12-v2`` (34 MB) for faster English-only reranking.
 Set ``RERANKER_MODEL=none`` to skip reranking entirely.
 """
 
@@ -20,12 +21,12 @@ def _get_ranker():
     """Lazy-load FlashRank ranker (cached)."""
     global _ranker, _model_name
 
-    from app.core.config_manager import get_config
+    from app.core.config_manager import get_config, DEFAULT_RERANKER_MODEL
     try:
         cfg_model = get_config().rag.reranker_model
     except Exception:
         cfg_model = None
-    _model_name = cfg_model or os.environ.get("RERANKER_MODEL", "ms-marco-MultiBERT-L-12")
+    _model_name = cfg_model or os.environ.get("RERANKER_MODEL", DEFAULT_RERANKER_MODEL)
 
     if _model_name.lower() in ("", "none", "false", "0"):
         return None
@@ -40,7 +41,7 @@ def _get_ranker():
     cache_dir = os.environ.get("FLASHRANK_CACHE_PATH", default_cache)
     os.makedirs(cache_dir, exist_ok=True)
 
-    logger.info("Loading reranker %s (%.0f MB) ...", _model_name, 150)
+    logger.info("Loading reranker %s ...", _model_name)
     _ranker = Ranker(model_name=_model_name, cache_dir=cache_dir)
     logger.info("Reranker ready")
     return _ranker

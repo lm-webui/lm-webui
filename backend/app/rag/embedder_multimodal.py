@@ -6,7 +6,7 @@ One lazy-loaded SigLIP model serves both the shared latent space:
   - `embed_image` — images, for cross-modal search (a SigLIP text query finds matching images).
 
 SigLIP is contrastive — strong on short self-contained units, weak on long passages.
-Keep deep long-context text search on BGE (`embedder.py`); use this for short chunks,
+Keep deep long-context text search on granite-embedding (`embedder.py`); use this for short chunks,
 captions, images, and the cross-modal query. Graceful if transformers/torch are missing.
 """
 import logging
@@ -23,16 +23,25 @@ def _load() -> None:
     if _model is not None:
         return
     from app.core.config_manager import get_config
+    default_model = "google/siglip2-base-patch16-naflex"
     try:
-        model_name = get_config().rag.multimodal.vision_model or "google/siglip2-base-patch16-224"
+        model_name = get_config().rag.multimodal.vision_model or default_model
     except Exception:
-        model_name = "google/siglip2-base-patch16-224"
+        model_name = default_model
 
-    from transformers.models.siglip.modeling_siglip import SiglipModel
-    from transformers.models.siglip.processing_siglip import SiglipProcessor
     logger.info("Loading SigLIP model %s ...", model_name)
-    _model = SiglipModel.from_pretrained(model_name).eval()
-    _processor = SiglipProcessor.from_pretrained(model_name)
+    # AutoModel/AutoProcessor handle both SigLIP and SigLIP 2 checkpoints (the na-flex
+    # variant needs the SigLIP 2 image processor). Fall back to the legacy SigLIP classes
+    # on transformers builds that predate SigLIP 2.
+    try:
+        from transformers import AutoModel, AutoProcessor
+        _model = AutoModel.from_pretrained(model_name).eval()
+        _processor = AutoProcessor.from_pretrained(model_name)
+    except Exception:
+        from transformers.models.siglip.modeling_siglip import SiglipModel
+        from transformers.models.siglip.processing_siglip import SiglipProcessor
+        _model = SiglipModel.from_pretrained(model_name).eval()
+        _processor = SiglipProcessor.from_pretrained(model_name)
     logger.info("SigLIP model ready")
 
 
@@ -86,7 +95,7 @@ def multimodal_enabled() -> bool:
     """RAG multimodal pipeline active: RAG enabled AND SigLIP embedder available.
 
     Single source of truth for the planner/retrieval/ingestion gates. When SigLIP isn't
-    installed the pipeline auto-falls back to BGE text-only.
+    installed the pipeline auto-falls back to granite-embedding text-only.
     """
     if not is_available():
         return False

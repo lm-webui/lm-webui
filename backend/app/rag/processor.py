@@ -19,7 +19,7 @@ class RAGProcessor:
         """Lazy-init: import and validate that all sub-modules load."""
         if self._ready:
             return
-        # BGE deep-text (used by both engines — retrieve_multimodal reuses it).
+        # granite-embedding deep-text (used by both engines — retrieve_multimodal reuses it).
         from app.rag import embedder  # noqa: F401
         from app.rag import vector_store  # noqa: F401
         try:
@@ -35,7 +35,7 @@ class RAGProcessor:
                 logger.warning("SigLIP pre-warm failed: %s", exc)
 
         self._ready = True
-        logger.info("RAGProcessor ready (%s)", "multimodal (BGE + SigLIP)" if multimodal else "BGE-small")
+        logger.info("RAGProcessor ready (%s)", "multimodal (granite-embedding + SigLIP)" if multimodal else "granite-embedding")
 
     def process_file(
         self,
@@ -89,7 +89,7 @@ class RAGProcessor:
 
         # 2. Chunk (honor configured chunk size/overlap). Audio is skipped here — its
         #    placeholder text isn't real content; the transcript path (multimodal ingest)
-        #    handles audio. BGE deep-text indexing below runs for docs/images only.
+        #    handles audio. granite-embedding deep-text indexing below runs for docs/images only.
         from pathlib import Path as _Path
         is_audio = _Path(file_path).suffix.lower() in self._AUDIO_EXT
 
@@ -132,7 +132,7 @@ class RAGProcessor:
 
         # Architecture B (multimodal): also ingest into the SigLIP latent tables when
         # RAG is on and SigLIP is available. Docs get short SigLIP chunks/captions;
-        # images get a vision row + a text anchor. BGE deep-text indexing above is kept.
+        # images get a vision row + a text anchor. granite-embedding deep-text indexing above is kept.
         try:
             from app.rag.embedder_multimodal import multimodal_enabled
             multimodal = multimodal_enabled()
@@ -239,7 +239,7 @@ class RAGProcessor:
                     }], user_id)
                     n_txt += 1
             else:
-                # Short SigLIP unit per BGE chunk (first sentence, ≤ short_n words).
+                # Short SigLIP unit per granite-embedding chunk (first sentence, ≤ short_n words).
                 pairs = [(c, self._short_text(c.get("text", ""), short_n)) for c in chunks]
                 pairs = [(c, s) for c, s in pairs if s]
                 if pairs:

@@ -1,8 +1,8 @@
 """
 Integration: full RAG ingest->retrieve pipeline.
 
-Downloads embedding (BAAI/bge-small-en-v1.5) and rerank (ms-marco-MultiBERT-L-12)
-models from HuggingFace on first run (cached afterward). Excluded from the
+Downloads embedding (ibm-granite/granite-embedding-97m-multilingual-r2) and rerank
+(ms-marco-MultiBERT-L-12) models from HuggingFace on first run (cached afterward). Excluded from the
 default hermetic unit run via `-m "not integration"` in pytest.ini.
 Run explicitly with:
     cd backend && venv/bin/python -m pytest -m integration

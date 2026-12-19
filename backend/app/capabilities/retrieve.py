@@ -38,7 +38,7 @@ def _retrieve_raw(user_message: str, user_id: int, conversation_id: str | None) 
     """Retrieval up to the candidate pool: filters -> embed -> hybrid RRF -> dedup.
 
     Returns raw chunk dicts (``chunk_id``/``text``/``file_name``/``_score``), pre-rerank
-    and pre-format, so callers can merge pools across BGE + SigLIP before ranking.
+    and pre-format, so callers can merge pools across granite-embedding + SigLIP before ranking.
     """
     try:
         from app.core.config_manager import get_config
@@ -104,7 +104,7 @@ def _format_chunks(top_chunks: list[dict]) -> list[str]:
 
 
 def _retrieve(user_message: str, user_id: int, conversation_id: str | None) -> list[str]:
-    """Legacy BGE-only RAG path: raw pool -> its own rerank -> formatted chunks.
+    """Legacy granite-embedding-only RAG path: raw pool -> its own rerank -> formatted chunks.
 
     Returns un-numbered ``source\\ntext`` chunks; the prompt builder numbers them.
     """

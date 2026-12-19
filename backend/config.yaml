@@ -20,7 +20,7 @@ paths:
 
 rag:
   enabled: true
-  embedding_model: "BAAI/bge-small-en-v1.5"
+  embedding_model: "ibm-granite/granite-embedding-97m-multilingual-r2"
   reranker_model: "ms-marco-MultiBERT-L-12"
   chunk_size: 512
   chunk_overlap: 64
@@ -30,7 +30,7 @@ rag:
   history_token_budget: 4000
   query_rewrite: false
   multimodal:
-    vision_model: "google/siglip2-base-patch16-224"
+    vision_model: "google/siglip2-base-patch16-naflex"
     short_chunk_words: 50
     audio:
       enabled: true

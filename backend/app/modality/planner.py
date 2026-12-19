@@ -20,7 +20,7 @@ from .intent_classifier import IntentRequest, IntentResult, ProcessingClass, cla
 class ExecutionPlan:
     """What the orchestrator should run for this request (chat path)."""
     retrieve: bool = False      # run RAG retrieval (knowledge search)
-    latent_retrieve: bool = False  # Architecture B: multimodal latent retrieval (BGE + SigLIP)
+    latent_retrieve: bool = False  # Architecture B: multimodal latent retrieval (granite-embedding + SigLIP)
     file_context: bool = False  # inject direct extracted text of attachments
     search: bool = False        # run web search
     vision: bool = False        # image attachment -> vision model
@@ -46,7 +46,7 @@ _DOC_HINTS = re.compile(
 def _multimodal_enabled() -> bool:
     """True when multimodal latent retrieval can run (RAG on + SigLIP available).
 
-    When False, the planner falls back to the BGE text-only `retrieve` path so retrieval
+    When False, the planner falls back to the granite-embedding text-only `retrieve` path so retrieval
     still works on SigLIP-less installs instead of silently querying empty latent tables.
     """
     try:
@@ -154,7 +154,7 @@ def plan(
         targets_doc = bool(_DOC_HINTS.search(message))
         if targets_doc or (has_docs and not backfilled):
             if _multimodal_enabled():
-                # Architecture B — multimodal latent retrieval (BGE deep-text + SigLIP short/vision).
+                # Architecture B — multimodal latent retrieval (granite-embedding deep-text + SigLIP short/vision).
                 p.latent_retrieve = True
             else:
                 p.retrieve = True

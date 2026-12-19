@@ -1,7 +1,7 @@
 """retrieve_multimodal capability — Architecture B latent retrieval.
 
 Combines three retrieval streams into one `MultimodalResult`:
-  1. BGE deep-text search (`chunks_*`) — long-context text RAG.
+  1. granite-embedding deep-text search (`chunks_*`) — long-context text RAG.
   2. SigLIP short-text search (`latent_text`) — short semantic matches.
   3. SigLIP cross-modal vision search (`latent_vision`) — matching images/diagrams.
 
@@ -16,7 +16,7 @@ import logging
 
 from .base import CapabilityContext
 from .results import MultimodalResult
-from .retrieve import _retrieve_raw, _format_chunks  # reuse the existing BGE deep-text pipeline
+from .retrieve import _retrieve_raw, _format_chunks  # reuse the existing granite-embedding deep-text pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -31,19 +31,19 @@ def _multimodal_enabled() -> bool:
 
 
 async def execute(ctx: CapabilityContext) -> MultimodalResult:
-    """Run BGE deep-text + SigLIP short-text + SigLIP cross-modal vision, then fuse."""
+    """Run granite-embedding deep-text + SigLIP short-text + SigLIP cross-modal vision, then fuse."""
     query = (ctx.chat_request.message or "").strip()
     if not query or not _multimodal_enabled():
         return MultimodalResult()
 
-    # Parallel retrieval: BGE deep-text + SigLIP short-text/vision run concurrently
+    # Parallel retrieval: granite-embedding deep-text + SigLIP short-text/vision run concurrently
     # (each off the event loop) so one doesn't wait on the other.
     deep, sig = await asyncio.gather(
         asyncio.to_thread(_retrieve_raw, query, ctx.user_id, ctx.conversation_id),
         asyncio.to_thread(_siglip_retrieve, query, ctx.user_id, ctx.conversation_id),
     )
 
-    # Merge BGE + SigLIP text pools and run ONE unified FlashRank pass for the top-K
+    # Merge granite-embedding + SigLIP text pools and run ONE unified FlashRank pass for the top-K
     # text context. Vision refs ride through on their native vector path (not reranked).
     text_chunks = _unified_text(query, deep, sig["short_texts"])
     return MultimodalResult(text_chunks=text_chunks, image_refs=sig["image_refs"])
@@ -93,7 +93,7 @@ def _dedup_texts(rows: list[dict]) -> list[dict]:
     """Keep unique short-text chunks (dedup by text), preserving row metadata.
 
     Returns dicts (not bare strings) so the unified FlashRank pass can merge them with
-    the BGE pool and keep each row's source metadata through reranking.
+    the granite-embedding pool and keep each row's source metadata through reranking.
     """
     seen: set = set()
     out: list[dict] = []
@@ -112,7 +112,7 @@ def _unified_text(
     siglip_candidates: list[dict],
     top_k: int | None = None,
 ) -> list[str]:
-    """Merge the BGE + SigLIP text pools, dedup overlapping text, ONE FlashRank pass.
+    """Merge the granite-embedding + SigLIP text pools, dedup overlapping text, ONE FlashRank pass.
 
     Returns the top-K text context formatted as ``source\\ntext`` chunks (budget-limited).
     """

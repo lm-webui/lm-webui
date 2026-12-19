@@ -87,7 +87,7 @@ class TestChunking:
 
 
 class TestUnifiedText:
-    """Unified FlashRank merge across BGE + SigLIP text pools (hermetic — rerank stubbed).
+    """Unified FlashRank merge across granite-embedding + SigLIP text pools (hermetic — rerank stubbed).
 
     Exercises `retrieve_multimodal._unified_text` with a deterministic rerank stub so no
     FlashRank model download is needed. Asserts cross-pool dedup, single rerank call, top_k,

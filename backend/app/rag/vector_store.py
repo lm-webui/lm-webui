@@ -79,6 +79,82 @@ def _get_table(user_id: int) -> Any:
         return db.create_table(name, schema=ChunkModel)
 
 
+# ── Embedder metadata gate ──────────────────────────────────────────────
+#
+# Vectors from different embedding models are not comparable even at the same dim.
+# A small sidecar records which embedder built each table so a model swap can't
+# silently score old vectors against new queries.
+
+_WARNED_TABLES: set[str] = set()
+
+
+def _index_meta_path() -> str:
+    from app.core.config_manager import get_data_dir
+    default_path = os.path.join(str(get_data_dir()), "vectors")
+    path = os.environ.get("LANCE_DB_PATH", default_path)
+    os.makedirs(path, exist_ok=True)
+    return os.path.join(path, "index_meta.json")
+
+
+def _read_index_meta() -> dict[str, str]:
+    import json
+    try:
+        with open(_index_meta_path()) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_index_model(table_name: str, model_name: str) -> None:
+    import json
+    meta = _read_index_meta()
+    meta[table_name] = model_name
+    try:
+        with open(_index_meta_path(), "w") as f:
+            json.dump(meta, f)
+    except Exception as exc:
+        logger.warning("Could not write index metadata: %s", exc)
+
+
+def _warn_once(table_name: str, msg: str, *args: Any) -> None:
+    if table_name not in _WARNED_TABLES:
+        _WARNED_TABLES.add(table_name)
+        logger.warning(msg, *args)
+
+
+def _vector_leg_allowed(table: Any, table_name: str) -> bool:
+    """False when the table was built with a different (or unknown) embedder."""
+    from app.rag.embedder import get_embedding_model_name
+
+    current = get_embedding_model_name()
+    recorded = _read_index_meta().get(table_name)
+    if recorded == current:
+        return True
+    if recorded is None:
+        try:
+            if table.count_rows() == 0:
+                return True
+        except Exception:
+            pass
+        _warn_once(
+            table_name,
+            "Index %s has no embedder metadata (legacy index built with an unknown/superseded "
+            "model) — re-index required; skipping vector search",
+            table_name,
+        )
+        return False
+    _warn_once(
+        table_name,
+        "Index %s was built with %s but the current embedding model is %s — re-index "
+        "required; skipping vector search",
+        table_name,
+        recorded,
+        current,
+    )
+    return False
+
+
 # ── Public API ──────────────────────────────────────────────────────────
 
 
@@ -139,7 +215,26 @@ def insert_chunks(records: list[dict[str, Any]], user_id: int) -> int:
         logger.warning("lancedb not installed — skipping chunk insert")
         return 0
     try:
+        from app.rag.embedder import get_embedding_model_name
         table = _get_table(user_id)
+        table_name = _table_name(user_id)
+        current_model = get_embedding_model_name()
+        recorded = _read_index_meta().get(table_name)
+        try:
+            is_empty = table.count_rows() == 0
+        except Exception:
+            is_empty = False
+        if is_empty:
+            _write_index_model(table_name, current_model)
+        elif recorded is not None and recorded != current_model:
+            _warn_once(
+                table_name,
+                "Index %s was built with %s but the current embedding model is %s — "
+                "re-index required; new chunks are not comparable with old ones",
+                table_name,
+                recorded,
+                current_model,
+            )
         table.add(records)
         _ensure_indexes(table)
         logger.info("Inserted %d chunks for user %d", len(records), user_id)
@@ -219,12 +314,15 @@ def hybrid_search(
         filters["conversation_id"] = conversation_id
 
     # --- Vector search ---
-    vec_query = table.search(query_vector).metric("cosine")
-    if filters:
-        vec_query = vec_query.where(_build_where(filters))
-    try:
-        vec_results = vec_query.limit(top_k * 2).to_list()
-    except Exception:
+    if _vector_leg_allowed(table, _table_name(user_id)):
+        vec_query = table.search(query_vector).metric("cosine")
+        if filters:
+            vec_query = vec_query.where(_build_where(filters))
+        try:
+            vec_results = vec_query.limit(top_k * 2).to_list()
+        except Exception:
+            vec_results = []
+    else:
         vec_results = []
 
     # --- Full-text search ---

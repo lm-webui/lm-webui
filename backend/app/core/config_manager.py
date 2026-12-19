@@ -87,11 +87,16 @@ class PathsConfig(BaseModel):
         base_dir = Path(values.get('base_dir', '.')).expanduser()
         return str(base_dir / p)
 
+# Single source of truth for RAG model defaults (config + embedder/reranker fallbacks).
+DEFAULT_EMBEDDING_MODEL = "ibm-granite/granite-embedding-97m-multilingual-r2"
+DEFAULT_RERANKER_MODEL = "ms-marco-MultiBERT-L-12"
+
+
 class RAGConfig(BaseModel):
     """RAG / vector search configuration"""
     enabled: bool = Field(default=False, description="Enable RAG pipeline (LanceDB + reranker)")
-    embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", description="Embedding model for vector search")
-    reranker_model: str = Field(default="ms-marco-MultiBERT-L-12", description="Reranker model (or 'none' to skip)")
+    embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, description="Embedding model for vector search (384d multilingual; changing it requires re-indexing)")
+    reranker_model: str = Field(default=DEFAULT_RERANKER_MODEL, description="FlashRank reranker model (default ms-marco-MultiBERT-L-12 multilingual; ms-marco-MiniLM-L-12-v2 faster English; 'none' to skip)")
     chunk_size: int = Field(default=512, ge=128, le=4096, description="Target characters per chunk")
     chunk_overlap: int = Field(default=64, ge=0, le=256, description="Overlap between adjacent chunks")
     top_k_retrieval: int = Field(default=20, ge=1, le=100, description="Pool size before reranking")
@@ -112,7 +117,7 @@ class AudioConfig(BaseModel):
 
 class MultimodalConfig(BaseModel):
     """Architecture B — modality-native multimodal retrieval (SigLIP)."""
-    vision_model: str = Field(default="google/siglip2-base-patch16-224", description="SigLIP2 vision/text model")
+    vision_model: str = Field(default="google/siglip2-base-patch16-naflex", description="SigLIP2 vision/text model (naflex keeps aspect ratio; changing it requires re-indexing)")
     short_chunk_words: int = Field(default=50, ge=10, le=200, description="Max words for SigLIP short chunks/captions")
     audio: AudioConfig = Field(default_factory=AudioConfig)
 
