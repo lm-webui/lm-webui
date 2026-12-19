@@ -122,16 +122,15 @@ async def start_gguf_download(download_request: dict, _: dict = Depends(require_
         if not filename.endswith('.gguf'):
             raise HTTPException(status_code=400, detail="Filename must end with .gguf")
 
-        # Normalize vision mmproj filename so detectors find it (mmproj.gguf).
-        if subdir and "mmproj" in filename.lower() and filename.lower() != "mmproj.gguf":
-            filename = "mmproj.gguf"
-
-        # Compute target dir: vision bundles go under models/vision/<name>/, text GGUF stay in models/gguf/.
+        # Compute target dir: one bundle = one folder, models/gguf/<bundle-id>/ (original
+        # filenames kept — an mmproj is not renamed to a canonical name). A caller-supplied
+        # subdir is only honored when kept inside the models tree.
+        from app.services.gguf_manager import get_models_base, bundle_id
         target_dir = None
         if subdir:
-            from app.services.gguf_manager import get_models_base
-            # subdir is client-supplied — keep it inside the models tree.
             target_dir = safe_path(get_models_base(), subdir)
+        else:
+            target_dir = safe_path(get_models_base() / "gguf", bundle_id(filename))
 
         # Start download
         task_id = await gguf_downloader.start_download(file_url, filename, target_dir)
@@ -149,6 +148,64 @@ async def start_gguf_download(download_request: dict, _: dict = Depends(require_
     except Exception as e:
         logger.error(f"Error starting download: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to start download: {str(e)}")
+
+@router.post("/download/bundle")
+async def start_gguf_bundle(download_request: dict, _: dict = Depends(require_permission("models.install"))):
+    """Download a GGUF model bundle (main GGUF + optional mmproj) as one task.
+
+    Request:
+    {
+        "bundle_id": "gemma-3-4b-it",          // or "subdir": "gguf/gemma-3-4b-it"
+        "label": "gemma-3-4b-it",               // optional display label
+        "files": [
+            {"file_url": "https://...", "filename": "gemma-3-4b-it-Q4_K_M.gguf", "size_bytes": 123},
+            {"file_url": "https://...", "filename": "mmproj-model-f16.gguf", "size_bytes": 456}
+        ]
+    }
+    Response: {task_id, status, websocket_url}
+    """
+    try:
+        files = download_request.get("files") or []
+        if not files:
+            raise HTTPException(status_code=400, detail="files parameter is required")
+
+        bundle_ref = (download_request.get("subdir") or download_request.get("bundle_id") or "").strip()
+        if not bundle_ref:
+            raise HTTPException(status_code=400, detail="bundle_id parameter is required")
+        from app.services.gguf_manager import get_models_base
+        base = get_models_base()
+        # bundle_id is a folder name under models/gguf; subdir is models-relative.
+        target_dir = safe_path(base, bundle_ref) if download_request.get("subdir") else safe_path(base / "gguf", bundle_ref)
+
+        entries = []
+        for f in files:
+            url = (f.get("file_url") or f.get("url") or "").strip()
+            filename = (f.get("filename") or "").strip()
+            if not url or not filename:
+                raise HTTPException(status_code=400, detail="Each file needs file_url and filename")
+            if not filename.endswith(".gguf"):
+                raise HTTPException(status_code=400, detail="Filename must end with .gguf")
+            entries.append({
+                "url": url, "filename": filename, "target_dir": target_dir,
+                "size_bytes": f.get("size_bytes") or f.get("size") or 0,
+            })
+
+        label = download_request.get("label") or bundle_ref
+        task_id = await gguf_downloader.start_bundle(entries, label)
+        return {
+            "task_id": task_id,
+            "status": "starting",
+            "websocket_url": f"/api/models/download-ws/{task_id}",
+            "target_dir": str(target_dir),
+        }
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error starting bundle download: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to start bundle download: {str(e)}")
+
 
 @router.websocket("/download-ws/{task_id}")
 async def download_progress_websocket(websocket: WebSocket, task_id: str, _: dict = Depends(require_permission("models.install"))):

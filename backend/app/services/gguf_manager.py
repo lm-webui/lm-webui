@@ -1,5 +1,7 @@
 # Local GGUF model management utility - Consolidated model listing functions
 import os
+import re
+import shutil
 import requests
 import logging
 from pathlib import Path
@@ -16,78 +18,124 @@ from app.core.config_manager import get_models_dir  # noqa: E402
 MODELS_DIR = get_models_dir() / "gguf"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-def list_local_models() -> List[Dict[str, str]]:
+# Quant-ish filename token, e.g. Q4_K_M, Q8_0, IQ4_XS, F16, BF16, MXFP4.
+_QUANT_RE = re.compile(
+    r"(?:^|[-_.])(iq\d+(?:_[a-z0-9]+)*|q\d+(?:_[a-z0-9]+)*|bf16|f16|f32|fp16|fp8|mx[a-z0-9]+)"
+    r"(?=[-_.]|$)",
+    re.IGNORECASE,
+)
+
+
+def quant_token(filename: str) -> Optional[str]:
+    """The quant token embedded in a GGUF filename, upper-cased, or None."""
+    stem = Path(filename).name
+    if stem.lower().endswith(".gguf"):
+        stem = stem[:-5]
+    matches = _QUANT_RE.findall(stem)
+    return matches[-1].upper() if matches else None
+
+
+def bundle_id(filename: str) -> str:
+    """Folder/bundle name for a model file: filename minus `.gguf` and its quant token.
+
+    `gemma-3-4b-it-Q4_K_M.gguf` -> `gemma-3-4b-it`. Keeps the original case.
     """
-    Scan the models directory and return metadata for all .gguf files
-    Single source of truth for local model listing
-    
-    Returns:
-        List of dictionaries with model metadata
+    name = Path(filename).name
+    stem = name[:-5] if name.lower().endswith(".gguf") else name
+    tokens = _QUANT_RE.findall(stem)
+    if tokens:
+        # Strip the last quant token and the separator right before it.
+        m = list(_QUANT_RE.finditer(stem))[-1]
+        start = m.start()
+        if stem[start:start + 1] in "-_.":
+            start += 1
+        stem = stem[:start] + stem[m.end():]
+    return stem.strip("-_.") or stem
+
+
+def _is_mmproj(name: str) -> bool:
+    return "mmproj" in name.lower()
+
+
+def scan_bundles() -> List[Dict]:
+    """Single source of truth for installed GGUF models, text or multimodal.
+
+    Capability is derived from contents: a bundle containing a main GGUF + an mmproj is
+    `["text", "vision"]`, otherwise `["text"]`. Reads all three layouts:
+      - models/gguf/<bundle-id>/    (current: main + optional *mmproj*)
+      - models/gguf/*.gguf          (legacy flat text files)
+      - models/vision/<name>/       (legacy vision bundles)
     """
-    models = []
-    
+    bundles: List[Dict] = []
+
+    def add(bundle_id_: str, main: Path, mmproj: Optional[Path], legacy: bool):
+        size = main.stat().st_size + (mmproj.stat().st_size if mmproj else 0)
+        caps = ["text"] + (["vision"] if mmproj else [])
+        bundles.append({
+            "id": bundle_id_, "name": bundle_id_,
+            "size": _format_file_size(size), "size_bytes": size,
+            "path": str(main), "main": str(main),
+            "mmproj": str(mmproj) if mmproj else None,
+            "capabilities": caps, "is_vision": bool(mmproj), "legacy": legacy,
+        })
+
     try:
-        for file_path in MODELS_DIR.glob("*.gguf"):
-            file_size = file_path.stat().st_size
-            models.append({
-                "name": file_path.name,
-                "size": _format_file_size(file_size),
-                "size_bytes": file_size,
-                "path": str(file_path)
-            })
-        
-        logger.info(f"Found {len(models)} local GGUF models")
-        return models
-    
+        # Current layout: bundle directories under models/gguf/
+        if MODELS_DIR.is_dir():
+            for d in sorted(MODELS_DIR.iterdir()):
+                if not d.is_dir():
+                    continue
+                files = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() == ".gguf"]
+                mains = [f for f in files if not _is_mmproj(f.name)]
+                if not mains:
+                    continue
+                mmprojs = [f for f in files if _is_mmproj(f.name)]
+                add(d.name, mains[0], mmprojs[0] if mmprojs else None, False)
+
+            # Legacy flat files directly in models/gguf/
+            for f in sorted(MODELS_DIR.glob("*.gguf")):
+                if f.is_file():
+                    add(f.name, f, None, True)
+
+        # Legacy vision bundles under models/vision/<name>/
+        vision_root = MODELS_DIR.parent / "vision"
+        if vision_root.is_dir():
+            for d in sorted(vision_root.iterdir()):
+                if not d.is_dir():
+                    continue
+                files = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() == ".gguf"]
+                mains = [f for f in files if not _is_mmproj(f.name)]
+                if not mains:
+                    continue
+                mmprojs = [f for f in files if _is_mmproj(f.name)]
+                add(d.name, mains[0], mmprojs[0] if mmprojs else None, True)
+
+        return bundles
     except Exception as e:
-        logger.error(f"Error listing local models: {e}")
+        logger.error(f"Error scanning GGUF bundles: {e}")
         return []
 
-def scan_local_models() -> List[Dict[str, str]]:
-    """
-    Alias for list_local_models - maintained for backward compatibility
-    """
+
+def list_local_models() -> List[Dict]:
+    """All installed GGUF bundles (text and multimodal) with capabilities."""
+    models = scan_bundles()
+    logger.info(f"Found {len(models)} local GGUF models")
+    return models
+
+
+def scan_local_models() -> List[Dict]:
+    """Alias for list_local_models - maintained for backward compatibility."""
     return list_local_models()
+
 
 def get_models_base() -> Path:
     """Root models directory (parent of gguf/). Subdirs: gguf, vision, mlx, ..."""
     return MODELS_DIR.parent
 
-def scan_vision_models() -> List[Dict[str, str]]:
-    """
-    Scan models/vision/* for vision bundles (main GGUF + optional mmproj.gguf).
-    Returns per-model metadata including the mmproj path (vision capability).
-    """
-    base = MODELS_DIR.parent / "vision"
-    models = []
-    try:
-        if not base.exists():
-            return models
-        for bundle_dir in base.iterdir():
-            if not bundle_dir.is_dir():
-                continue
-            gguvs = [f for f in bundle_dir.iterdir() if f.suffix.lower() == ".gguf" and "mmproj" not in f.name.lower()]
-            if not gguvs:
-                continue
-            main = gguvs[0]
-            # mmproj may be named mmproj.gguf or mmproj-model-f16.gguf etc — match by pattern.
-            mmprojs = [f for f in bundle_dir.iterdir() if f.suffix.lower() == ".gguf" and "mmproj" in f.name.lower()]
-            mmproj = mmprojs[0] if mmprojs else (bundle_dir / "mmproj.gguf")
-            has_mmproj = mmproj.exists()
-            file_size = main.stat().st_size
-            models.append({
-                "name": bundle_dir.name,
-                "size": _format_file_size(file_size),
-                "size_bytes": file_size,
-                "path": str(main),
-                "mmproj": str(mmproj) if has_mmproj else None,
-                "is_vision": True,
-            })
-        logger.info(f"Found {len(models)} vision model bundles")
-        return models
-    except Exception as e:
-        logger.error(f"Error scanning vision models: {e}")
-        return []
+
+def scan_vision_models() -> List[Dict]:
+    """Installed bundles that carry an mmproj (vision-capable)."""
+    return [b for b in scan_bundles() if "vision" in b["capabilities"]]
 
 def download_model(url: str) -> Dict[str, str]:
     """
@@ -322,10 +370,24 @@ def delete_local_model(model_name: str) -> Dict:
         Dictionary with deletion status
     """
     try:
+        # Bundle directory under models/gguf/<id>/ (current layout) — delete the whole folder.
+        bundle_dir = MODELS_DIR / model_name.removesuffix('.gguf')
+        if bundle_dir.is_dir():
+            shutil.rmtree(bundle_dir)
+            logger.info(f"Deleted GGUF bundle: {model_name}")
+            return {"status": "success", "message": f"Model {model_name} deleted successfully"}
+
+        # Legacy vision bundle folder.
+        vision_dir = MODELS_DIR.parent / "vision" / model_name.removesuffix('.gguf')
+        if vision_dir.is_dir():
+            shutil.rmtree(vision_dir)
+            logger.info(f"Deleted vision bundle: {model_name}")
+            return {"status": "success", "message": f"Model {model_name} deleted successfully"}
+
         # Ensure .gguf extension
         if not model_name.endswith('.gguf'):
             model_name = f"{model_name}.gguf"
-        
+
         file_path = MODELS_DIR / model_name
         
         if not file_path.exists():

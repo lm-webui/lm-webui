@@ -30,7 +30,6 @@ interface LlamaCppTabProps {
   ggufQuery: string;
   setGgufQuery: (v: string) => void;
   ggufRows: GGUFModel[];
-  visionRows: any[];
   ggufHealth: any;
   ggufConfig: { n_ctx: number; n_gpu_layers: number; cache_type_k: string; cache_type_v: string };
   setGgufConfig: (fn: (p: any) => any) => void;
@@ -45,9 +44,8 @@ interface LlamaCppTabProps {
   llamaServerPresent: boolean;
   chatHasModel: boolean;
   visionHasModel: boolean;
-  setDownloadModal: (v: "gguf" | "vision" | "mlx" | null) => void;
+  setDownloadModal: (v: "gguf" | "mlx" | null) => void;
   deleteModel: (name: string) => void;
-  deleteVisionModel: (name: string) => void;
   setDefaultVision: (name: string) => void;
   estimateMaxModel: (qBits: number) => number;
   formatFileSize: (bytes: number | string) => string;
@@ -57,11 +55,11 @@ interface LlamaCppTabProps {
 }
 
 export function LlamaCppTab({
-  loadingModels, ggufQuery, setGgufQuery, ggufRows, visionRows,
+  loadingModels, ggufQuery, setGgufQuery, ggufRows,
   ggufHealth, ggufConfig, setGgufConfig, applyingConfig, applyGgufConfig,
   gpuInfo, installingGpu, installGpuAcceleration, ggufRuntime, ggufReady,
   ggufBackend, llamaServerPresent, chatHasModel, visionHasModel,
-  setDownloadModal, deleteModel, deleteVisionModel,
+  setDownloadModal, deleteModel,
   setDefaultVision, estimateMaxModel, formatFileSize, StatusIcon,
   onModelLoad, onOpenChange,
 }: LlamaCppTabProps) {
@@ -89,7 +87,7 @@ export function LlamaCppTab({
               <span className="flex items-center gap-2"><Cpu className="h-3.5 w-3.5 text-muted-foreground" /> Chat</span>
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="outline" className="h-6 gap-1" onClick={() => setDownloadModal("gguf")}>
-                  <CloudDownload className="h-3 w-3" /> Download text model
+                  <CloudDownload className="h-3 w-3" /> Download model
                 </Button>
                 <StatusIcon ready={chatHasModel} tip={chatHasModel ? "Ready to use, select a model" : "Download a model to activate. If this persists, refresh or reinstall."} />
               </div>
@@ -97,8 +95,8 @@ export function LlamaCppTab({
             <div className="flex items-center justify-between text-sm">
               <span className="flex items-center gap-2"><Eye className="h-3.5 w-3.5 text-muted-foreground" /> Vision</span>
               <div className="flex items-center gap-2">
-                <Button size="sm" variant="outline" className="h-6 gap-1" onClick={() => setDownloadModal("vision")}>
-                  <CloudDownload className="h-3 w-3" /> Download vision model
+                <Button size="sm" variant="outline" className="h-6 gap-1" onClick={() => setDownloadModal("gguf")}>
+                  <CloudDownload className="h-3 w-3" /> Download model
                 </Button>
                 <StatusIcon ready={visionHasModel} tip={visionHasModel ? "Ready to use, select a model" : "Download a model to activate. If this persists, refresh or reinstall."} />
               </div>
@@ -262,7 +260,7 @@ export function LlamaCppTab({
         </div>
         {loadingModels ? (
           <div className="flex items-center justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
-        ) : ggufRows.length === 0 && visionRows.length === 0 ? (
+        ) : ggufRows.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             <FolderOpen className="h-8 w-8 mx-auto mb-2 opacity-50" />
             <p className="text-sm">No GGUF models loaded</p>
@@ -270,51 +268,44 @@ export function LlamaCppTab({
           </div>
         ) : (
           <div className="space-y-2 max-h-60 overflow-y-auto scrollbar-hide">
-            {ggufRows.map((model) => (
-              <div key={model.path} className="flex items-center justify-between p-3 rounded-lg border hover:bg-accent/50 transition-colors">
-                <div className="flex items-center gap-3 min-w-0">
-                  <HardDrive className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium text-sm truncate">{model.name}</div>
-                    <div className="text-xs text-muted-foreground flex items-center gap-2">
-                      <span>{formatFileSize(model.size_bytes ?? model.size)}</span>
-                      <Badge variant="outline" className="text-[0.5rem] h-4">text</Badge>
-                      {model.quantization && <Badge variant="outline" className="text-[0.5rem] h-4">{model.quantization}</Badge>}
+            {ggufRows.map((model: any) => {
+              const caps: string[] = model.capabilities || ["text"];
+              const isVision = caps.includes("vision");
+              return (
+                <div key={model.path} className="flex items-center justify-between p-3 rounded-lg border hover:bg-accent/50 transition-colors">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {isVision
+                      ? <Eye className="h-4 w-4 text-purple-600 flex-shrink-0" />
+                      : <HardDrive className="h-4 w-4 text-muted-foreground flex-shrink-0" />}
+                    <div className="min-w-0">
+                      <div className="font-medium text-sm truncate">{model.name}</div>
+                      <div className="text-xs text-muted-foreground flex items-center gap-2">
+                        <span>{formatFileSize(model.size_bytes ?? model.size)}</span>
+                        {caps.map((c) => (
+                          <Badge key={c} variant={c === "vision" ? undefined : "outline"}
+                            className={`text-[0.5rem] h-4 ${c === "vision" ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300" : ""}`}>
+                            {c}
+                          </Badge>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => deleteModel(model.name)}>
-                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                  </Button>
-                  <Button size="sm" onClick={() => { onModelLoad?.(model.name, "gguf"); onOpenChange(false); toast.success("Switched to " + model.name); }}>
-                    Load
-                  </Button>
-                </div>
-              </div>
-            ))}
-            {visionRows.map((b: any) => (
-              <div key={b.path} className="flex items-center justify-between p-3 rounded-lg border border-purple-200 dark:border-purple-800/50 hover:bg-accent/50 transition-colors">
-                <div className="flex items-center gap-3 min-w-0">
-                  <Eye className="h-4 w-4 text-purple-600 flex-shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium text-sm truncate">{b.name}</div>
-                    <div className="text-xs text-muted-foreground flex items-center gap-2">
-                      <span>{b.size}</span>
-                      <Badge className="bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 text-[0.5rem] h-4">vision</Badge>
-                    </div>
+                  <div className="flex items-center gap-1">
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => deleteModel(model.name)}>
+                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    </Button>
+                    {isVision && (
+                      <Button size="sm" variant="outline" onClick={() => setDefaultVision(model.name)}>
+                        Set default vision
+                      </Button>
+                    )}
+                    <Button size="sm" onClick={() => { onModelLoad?.(model.name, "gguf"); onOpenChange(false); toast.success("Switched to " + model.name); }}>
+                      Load
+                    </Button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => deleteVisionModel(b.name)}>
-                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setDefaultVision(b.name)}>
-                    Set default vision
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </CardContent>

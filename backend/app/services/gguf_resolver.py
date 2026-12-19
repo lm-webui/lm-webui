@@ -99,9 +99,26 @@ class GGUFResolver:
                 file_info["compatibility"] = compatibility
                 files_with_compatibility.append(file_info)
 
-            # Classify: vision models carry an mmproj (multimodal projector) file.
-            mmproj_files = [f for f in files_with_compatibility if "mmproj" in f["filename"].lower()]
-            main_files = [f for f in files_with_compatibility if f not in mmproj_files]
+            # Classify by file role. Capability is a property of the files, not of the
+            # button the user pressed: a bundle is multimodal iff it resolves an mmproj.
+            from app.services.gguf_manager import bundle_id, quant_token
+            mmproj_files, main_files, imatrix_files = [], [], []
+            for f in files_with_compatibility:
+                low = f["filename"].lower()
+                if "mmproj" in low:
+                    f["kind"], f["quant"] = "mmproj", quant_token(f["filename"])
+                    mmproj_files.append(f)
+                elif "imatrix" in low:
+                    f["kind"], f["quant"] = "imatrix", quant_token(f["filename"])
+                    imatrix_files.append(f)
+                else:
+                    f["kind"], f["quant"] = "model", quant_token(f["filename"])
+                    main_files.append(f)
+
+            bundles = [
+                self._build_bundle(main, mmproj_files, bundle_id(main["filename"]))
+                for main in main_files
+            ]
 
             return {
                 "type": "repository",
@@ -110,7 +127,9 @@ class GGUFResolver:
                 "files": files_with_compatibility,
                 "main_files": main_files,
                 "mmproj_files": mmproj_files,
+                "imatrix_files": imatrix_files,
                 "is_vision": bool(mmproj_files),
+                "bundles": bundles,
                 "model_name": repo_info.get('modelId', repo_id)
             }
             
@@ -127,6 +146,48 @@ class GGUFResolver:
                 "error": f"Failed to resolve repository: {str(e)}"
             }
     
+    # mmproj files carry their own quant line, independent of the main model's quant
+    # (a Q4_K_M model often ships only an F16/BF16 mmproj). Preference when the main's
+    # quant isn't available as an mmproj: best quality first.
+    MMPROJ_LADDER = ("Q8_0", "F16", "BF16", "F32")
+
+    def _build_bundle(self, main: Dict, mmproj_files: List[Dict], bundle_id_: str) -> Dict:
+        """Pair a main GGUF with one mmproj chosen by preference, never by renaming.
+
+        Ladder: (1) same quant token as main, (2) first present in MMPROJ_LADDER,
+        (3) repo's only mmproj, (4) none → mmproj_ambiguous for the UI to pick from.
+        """
+        def canon(q):
+            q = (q or "").upper()
+            return "F16" if q == "FP16" else q
+
+        main_q = canon(main.get("quant"))
+        chosen = None
+        if mmproj_files:
+            chosen = next((m for m in mmproj_files if canon(m.get("quant")) == main_q and main_q), None)
+            if chosen is None:
+                for pref in self.MMPROJ_LADDER:
+                    chosen = next((m for m in mmproj_files if canon(m.get("quant")) == pref), None)
+                    if chosen:
+                        break
+            if chosen is None and len(mmproj_files) == 1:
+                chosen = mmproj_files[0]
+
+        ambiguous = bool(mmproj_files) and chosen is None
+        support = [{"file": chosen, "kind": "mmproj", "required": True}] if chosen else []
+        total = main.get("size", 0) + sum(s["file"].get("size", 0) for s in support)
+        return {
+            "id": bundle_id_,
+            "main": main,
+            "mmproj": chosen,
+            "mmproj_options": mmproj_files,
+            "mmproj_ambiguous": ambiguous,
+            "support": support,
+            "total_bytes": total,
+            "human_size": self._format_file_size(total),
+            "capabilities": ["text", "vision"] if chosen else ["text"],
+        }
+
     def _resolve_direct_url(self, url: str) -> Dict:
         """
         Resolve direct GGUF URL

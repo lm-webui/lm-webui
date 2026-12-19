@@ -7,11 +7,15 @@ export interface DownloadTask {
   status: string;
   progress: number;
   error?: string;
+  kind?: string;
+  label?: string;
 }
 
 interface DownloadsContextValue {
   downloads: Record<string, DownloadTask>;
   startDownload: (url: string, filename: string, subdir?: string) => Promise<string>;
+  /** One task for a main GGUF + its companion files (mmproj), saved under models/gguf/<bundleId>/. */
+  startBundle: (files: { file_url: string; filename: string; size_bytes?: number }[], bundleId: string) => Promise<string>;
   /** True once several consecutive polls have failed: the list below is last-known state. */
   unreachable: boolean;
 }
@@ -50,7 +54,8 @@ export function DownloadsProvider({ children, onComplete }: { children: ReactNod
       const data = await res.json();
       const activeList = (data.downloads || []) as DownloadTask[];
       const map: Record<string, DownloadTask> = {};
-      activeList.forEach((d) => { map[d.task_id] = d; });
+      // Bundle tasks carry `label` + `files` instead of a single `filename`.
+      activeList.forEach((d) => { map[d.task_id] = { ...d, filename: d.filename || d.label || "model" }; });
       const prev = ref.current;
       const prevActive = Object.keys(prev).filter((id) => isActive(prev[id]));
       // Backend is the source of truth — replace (drops stale optimistic entries,
@@ -96,8 +101,26 @@ export function DownloadsProvider({ children, onComplete }: { children: ReactNod
     return task_id;
   }, []);
 
+  const startBundle = useCallback(async (
+    files: { file_url: string; filename: string; size_bytes?: number }[],
+    bundleId: string,
+  ): Promise<string> => {
+    const res = await fetch(`${BASE}/api/models/download/bundle`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ bundle_id: bundleId, files }),
+    });
+    if (!res.ok) throw new Error(await res.text().catch(() => "Download failed"));
+    const { task_id } = await res.json();
+    const task: DownloadTask = { task_id, filename: bundleId, label: bundleId, kind: "bundle", status: "queued", progress: 0 };
+    ref.current = { ...ref.current, [task_id]: task };
+    setDownloads(ref.current);
+    setActive(true);
+    return task_id;
+  }, []);
+
   return (
-    <DownloadsContext.Provider value={{ downloads, startDownload, unreachable }}>
+    <DownloadsContext.Provider value={{ downloads, startDownload, startBundle, unreachable }}>
       {children}
     </DownloadsContext.Provider>
   );

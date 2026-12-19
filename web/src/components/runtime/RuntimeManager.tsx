@@ -486,17 +486,6 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
     }
   };
 
-  const deleteVisionModel = async (name: string) => {
-    if (!confirm(`Delete vision model ${name} (bundle)?`)) return;
-    try {
-      await authFetch(`/api/models/vision/${encodeURIComponent(name)}`, { method: "DELETE" });
-      toast.success(`Deleted ${name}`);
-      fetchVisionInfo();
-    } catch (error: any) {
-      toast.error(error.message || "Delete failed");
-    }
-  };
-
   const deleteMlxModel = async (name: string) => {
     if (!confirm(`Delete ${name}?`)) return;
     try {
@@ -530,10 +519,9 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
   const llamaServerPresent = !!ggufHealth?.executables?.llama_server;
   const ggufBackend = gpuInfo?.has_gpu ? (gpuInfo.gpu?.backend || "gpu").toUpperCase() : "CPU";
 
-  // Combined model rows: GGUF (models/gguf) + vision bundles (models/vision/<m>/).
+  // Installed GGUF bundles (text + multimodal; capability chips come from /api/models/local).
   const q = ggufQuery.toLowerCase();
   const ggufRows = models.filter(m => m.name.toLowerCase().includes(q));
-  const visionRows = (visionStatus?.bundles || []).filter((b: any) => b.name.toLowerCase().includes(q));
   const mlxQueryL = mlxQuery.toLowerCase();
   const mlxRows = (mlxStatus?.models || []).filter((m: string) => m.toLowerCase().includes(mlxQueryL));
   // Capability readiness = a usable model exists (search-independent).
@@ -600,7 +588,6 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
             ggufQuery={ggufQuery}
             setGgufQuery={setGgufQuery}
             ggufRows={ggufRows}
-            visionRows={visionRows}
             ggufHealth={ggufHealth}
             ggufConfig={ggufConfig}
             setGgufConfig={setGgufConfig}
@@ -617,7 +604,6 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
             visionHasModel={visionHasModel}
             setDownloadModal={setDownloadModal}
             deleteModel={deleteModel}
-            deleteVisionModel={deleteVisionModel}
             setDefaultVision={setDefaultVision}
             estimateMaxModel={estimateMaxModel}
             formatFileSize={formatFileSize}

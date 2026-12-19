@@ -34,7 +34,7 @@ def _get_models_base() -> str:
 
 
 def _resolve_model_path(name: str) -> Optional[str]:
-    """Resolve a model name to an absolute path by searching models directories."""
+    """Resolve a model name (filename or bundle id) to an absolute main-GGUF path."""
     models_dir = _get_models_base()
     gguf_dir = os.path.join(models_dir, "gguf")
     for base in [models_dir, gguf_dir]:
@@ -45,6 +45,14 @@ def _resolve_model_path(name: str) -> Optional[str]:
         candidate_gguf = candidate + ".gguf" if not candidate.endswith(".gguf") else candidate
         if os.path.isfile(candidate_gguf):
             return candidate_gguf
+    # Bundle folders under models/gguf/<id>/ and legacy models/vision/<name>/.
+    try:
+        from app.services.gguf_manager import scan_bundles
+        for b in scan_bundles():
+            if name in (b["id"], b["name"], os.path.basename(b["main"])):
+                return b["main"]
+    except Exception:
+        pass
     return None
 
 
@@ -117,21 +125,17 @@ class GGUFProvider(BaseProvider):
         return os.environ.get(key, default)
 
     async def list_models(self, api_key: Optional[str] = None) -> List[ModelMetadata]:
-        """List available GGUF models in the models directory."""
+        """List installed GGUF bundles (text + multimodal) from the unified scanner."""
+        from app.services.gguf_manager import scan_bundles
         models = []
-        for base_dir in [self._models_dir, os.path.join(self._models_dir, "gguf")]:
-            if not os.path.exists(base_dir):
-                continue
-            for f in sorted(os.listdir(base_dir)):
-                if f.endswith(".gguf") and os.path.isfile(os.path.join(base_dir, f)):
-                    full_path = os.path.join(base_dir, f)
-                    models.append(ModelMetadata(
-                        id=f,
-                        name=f,
-                        provider="gguf",
-                        path=full_path,
-                        type="chat"
-                    ))
+        for b in scan_bundles():
+            models.append(ModelMetadata(
+                id=b["name"],
+                name=b["name"],
+                provider="gguf",
+                path=b["main"],
+                type="chat"
+            ))
         return models
 
     # ── Adjustable parameters ──────────────────────────────────────────

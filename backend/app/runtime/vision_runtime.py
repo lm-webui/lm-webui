@@ -49,52 +49,26 @@ class VisionRuntime:
         self.last_error: str = ""
 
     # ── Bundle resolution ──────────────────────────────────────────────
-    def _bundle_folder(self) -> Optional[Path]:
-        from app.services.gguf_manager import get_models_base
-        vision_root = get_models_base() / "vision"
-        raw = (self.model or "").replace("\\", "/")
-        name = raw.split("/")[-1]
-        name = name[:-len(".gguf")] if name.lower().endswith(".gguf") else name
-        if not name:
-            return None
-        folder = vision_root / name
-        if folder.is_dir():
-            return folder
-        # Tolerant: match a bundle whose dir name is a (case-insensitive) substring of the model ref,
-        # or vice versa — pick the longest match.
-        if vision_root.is_dir():
-            best, best_len = None, -1
-            low = raw.lower()
-            for d in vision_root.iterdir():
-                if d.is_dir():
-                    dn = d.name.lower()
-                    if dn and (dn in low or low in dn) and len(dn) > best_len:
-                        best, best_len = d, len(dn)
-            if best is not None:
-                return best
-            # Fallback: any complete bundle (main GGUF + mmproj) so vision works out of the box
-            # once a bundle is installed, even if the configured model string doesn't match.
-            for d in vision_root.iterdir():
-                if d.is_dir():
-                    mains = [f for f in d.iterdir() if f.suffix.lower() == ".gguf" and "mmproj" not in f.name.lower()]
-                    mmprojs = [f for f in d.iterdir() if f.suffix.lower() == ".gguf" and "mmproj" in f.name.lower()]
-                    if mains and (mmprojs or (d / "mmproj.gguf").exists()):
-                        return d
-        return None
-
     def resolve_bundle(self) -> Optional[dict]:
-        """Return {main, mmproj} paths if a complete vision bundle exists."""
-        folder = self._bundle_folder()
-        if not folder:
+        """Return {main, mmproj} paths if a complete vision bundle exists.
+
+        Uses the unified bundle scanner (models/gguf/<id>/ and legacy models/vision/<name>/),
+        matching the configured model name tolerantly, falling back to any vision bundle.
+        """
+        from app.services.gguf_manager import scan_vision_models
+        bundles = scan_vision_models()
+        if not bundles:
             return None
-        mains = [f for f in folder.iterdir()
-                 if f.suffix.lower() == ".gguf" and "mmproj" not in f.name.lower()]
-        mmprojs = [f for f in folder.iterdir()
-                   if f.suffix.lower() == ".gguf" and "mmproj" in f.name.lower()]
-        mmproj = mmprojs[0] if mmprojs else (folder / "mmproj.gguf")
-        if not mains or not mmproj.exists():
-            return None
-        return {"main": mains[0], "mmproj": mmproj}
+        raw = (self.model or "").replace("\\", "/").lower()
+        chosen = next((b for b in bundles if b["id"].lower() == raw), None)
+        if chosen is None:
+            best, best_len = None, -1
+            for b in bundles:
+                bn = b["id"].lower()
+                if bn and (bn in raw or raw in bn) and len(bn) > best_len:
+                    best, best_len = b, len(bn)
+            chosen = best or bundles[0]
+        return {"main": Path(chosen["main"]), "mmproj": Path(chosen["mmproj"])}
 
     # ── Lifecycle ──────────────────────────────────────────────────────
     @property

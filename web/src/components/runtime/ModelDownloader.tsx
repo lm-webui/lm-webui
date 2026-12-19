@@ -1,12 +1,15 @@
 /**
  * ModelDownloader — resolve a HuggingFace repo and download GGUF or MLX models.
- * GGUF (text + vision) downloads run through the global DownloadsProvider so they
- * survive modal/runtime close and resync on reopen. MLX stays a simple inline download.
+ * GGUF: one card per bundle (main model + optional mmproj chosen by the resolver);
+ * capability ([text] / [vision]) is derived from the files, not from which button was used.
+ * All downloads run through the global DownloadsProvider so they survive modal/runtime
+ * close and resync on reopen. MLX stays a simple inline download.
  */
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Loader2, Download, Search, Check, HardDrive, Cpu, Clock } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Loader2, Download, Search, HardDrive, Cpu, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { notifyModelsChanged } from "@/features/models/modelEvents";
 import { useDownloads } from "@/features/downloads/useDownloads";
@@ -15,36 +18,29 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   modelType: "gguf" | "mlx";
-  /** Which model the user is downloading — drives the HuggingFace reference link. */
+  /** @deprecated GGUF is unified — text/vision is derived from the resolved bundle's capabilities. */
   variant?: "text" | "vision";
 }
 
-export default function ModelDownloader({ open, onOpenChange, modelType, variant = "text" }: Props) {
+export default function ModelDownloader({ open, onOpenChange, modelType }: Props) {
   const [repoInput, setRepoInput] = useState("");
   const [resolving, setResolving] = useState(false);
   const [repoInfo, setRepoInfo] = useState<any>(null);
-  const [selectedFiles, setSelectedFiles] = useState<Record<string, boolean>>({});
+  const [mmprojChoice, setMmprojChoice] = useState<Record<string, string>>({});
   const [mlxDownloading, setMlxDownloading] = useState(false);
   const [mlxProgress, setMlxProgress] = useState(0);
-  const { downloads, startDownload, unreachable } = useDownloads();
+  const { downloads, startDownload, startBundle, unreachable } = useDownloads();
   const BASE = import.meta.env.VITE_BACKEND_URL || "";
   const isGGUF = modelType === "gguf";
-  const isVision = isGGUF && variant === "vision";
-  const isMmproj = (name: string) => name.toLowerCase().includes("mmproj");
-  const repoFiles = repoInfo?.files || [];
-  const selectedMain = isVision ? repoFiles.filter((f: any) => selectedFiles[f.filename] && !isMmproj(f.filename)) : [];
-  const selectedMmproj = isVision ? repoFiles.filter((f: any) => selectedFiles[f.filename] && isMmproj(f.filename)) : [];
-  const canDownload = selectedMain.length > 0 && selectedMmproj.length > 0;
-  const toggleFile = (filename: string) => setSelectedFiles(prev => ({ ...prev, [filename]: !prev[filename] }));
+  const bundles: any[] = isGGUF ? (repoInfo?.bundles || []) : [];
   const activeDownloads = Object.values(downloads).filter(d => d.status === "queued" || d.status === "downloading");
 
-  // Reset on each open — the modal is a single shared instance for text/vision/mlx,
-  // so a leftover repoInput would otherwise leak across variants.
+  // Reset on each open — the modal is a single shared instance for gguf/mlx.
   useEffect(() => {
     if (open) {
       setRepoInput("");
       setRepoInfo(null);
-      setSelectedFiles({});
+      setMmprojChoice({});
       setMlxProgress(0);
     }
   }, [open]);
@@ -53,6 +49,7 @@ export default function ModelDownloader({ open, onOpenChange, modelType, variant
     if (!repoInput.trim()) return;
     setResolving(true);
     setRepoInfo(null);
+    setMmprojChoice({});
     try {
       if (isGGUF) {
         const res = await fetch(`${BASE}/api/models/resolve`, {
@@ -78,23 +75,27 @@ export default function ModelDownloader({ open, onOpenChange, modelType, variant
     }
   };
 
-  // GGUF text: start a background download (tracked globally).
-  const handleDownload = async (url?: string, filename?: string) => {
+  // Direct .gguf URL: single-file download.
+  const handleDirectDownload = async () => {
     try {
-      await startDownload(url || "", filename || "");
+      await startDownload(repoInfo.file_url, repoInfo.filename);
     } catch (e: any) {
       toast.error(e.message || "Download failed");
     }
   };
 
-  // Vision: start the selected main + mmproj as background downloads.
-  const handleDownloadSelected = async () => {
-    if (!canDownload) return;
-    const subdir = `vision/${repoInput.trim().split("/").pop()}`;
+  // One bundle task: main GGUF + chosen mmproj (ambiguous repos use the dropdown pick).
+  const handleBundleDownload = async (b: any) => {
+    const picked = b.mmproj || (b.mmproj_ambiguous
+      ? b.mmproj_options?.find((m: any) => m.filename === mmprojChoice[b.id])
+      : null);
+    const files = [b.main, ...(picked ? [picked] : [])].map((f: any) => ({
+      file_url: f.url, filename: f.filename, size_bytes: f.size,
+    }));
     try {
-      await Promise.all([...selectedMain, ...selectedMmproj].map((f: any) => startDownload(f.url, f.filename, subdir)));
-    } catch {
-      toast.error("Download failed. Check your connection.");
+      await startBundle(files, b.id);
+    } catch (e: any) {
+      toast.error(e.message || "Download failed. Check your connection.");
     }
   };
 
@@ -146,25 +147,21 @@ export default function ModelDownloader({ open, onOpenChange, modelType, variant
           model reference:{" "}
           <a
             href={isGGUF
-              ? (variant === "vision"
-                ? "https://huggingface.co/models?pipeline_tag=image-text-to-text&library=gguf&sort=downloads"
-                : "https://huggingface.co/models?pipeline_tag=text-generation&library=gguf&sort=downloads")
+              ? "https://huggingface.co/models?library=gguf&sort=downloads"
               : "https://huggingface.co/models?pipeline_tag=text-generation&apps=mlx-lm&sort=trending&search=mlx"}
             target="_blank"
             rel="noreferrer"
             className="text-blue-500 hover:underline"
           >
             {isGGUF
-              ? (variant === "vision"
-                ? "huggingface.co/models (image-text-to-text · gguf)"
-                : "huggingface.co/models (text-generation · gguf)")
+              ? "huggingface.co/models (gguf)"
               : "huggingface.co/models (MLX · text-generation)"}
           </a>
         </div>
 
         <div className="flex gap-2">
           <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)}
-            placeholder={isGGUF ? "e.g. QuantFactory/Meta-Llama-3.2-3B-Instruct-GGUF" : "e.g. mlx-community/Llama-3.2-3B-Instruct-4bit"}
+            placeholder={isGGUF ? "e.g. unsloth/gemma-3-4b-it-GGUF" : "e.g. mlx-community/Llama-3.2-3B-Instruct-4bit"}
             className="flex-1 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-4 py-2 text-sm outline-none"
             onKeyDown={(e) => e.key === "Enter" && handleResolve()} />
           <Button onClick={handleResolve} disabled={resolving || !repoInput.trim()} size="sm" className="rounded-xl">
@@ -173,72 +170,72 @@ export default function ModelDownloader({ open, onOpenChange, modelType, variant
           </Button>
         </div>
 
-        {/* Vision guidance */}
-        {isVision && repoInfo?.files?.length > 0 && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 p-3 text-xs text-amber-800 dark:text-amber-200">
-            <div className="font-semibold">Vision model</div>
-            <p className="mt-1">
-              Download the <b>main model</b> and its <b>mmproj</b> (multimodal projector). Both are required.
-              They are saved together under <code className="font-mono">models/vision/&lt;model&gt;/</code>.
-            </p>
+        {/* Direct .gguf URL */}
+        {isGGUF && repoInfo?.type === "direct" && (
+          <div className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 flex items-center justify-between gap-2">
+            <span className="min-w-0">
+              <span className="text-sm truncate block">{repoInfo.filename}</span>
+              <span className="text-xs text-zinc-500">{repoInfo.human_size}</span>
+            </span>
+            <Button size="sm" variant="outline" className="rounded-xl shrink-0" onClick={handleDirectDownload}>
+              <Download className="h-3 w-3 mr-1" /> Download
+            </Button>
           </div>
         )}
 
-        {/* GGUF file list */}
-        {isGGUF && repoInfo?.files?.length > 0 && (
-          <div className="space-y-2 max-h-60 overflow-y-auto">
-            <p className="text-xs text-zinc-500">{repoInfo.files.length} files found</p>
-            {repoInfo.files.map((f: any) => {
-              const isM = isMmproj(f.filename);
+        {/* GGUF bundles: one card per main model, capability chips from resolved files */}
+        {isGGUF && bundles.length > 0 && (
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            <p className="text-xs text-zinc-500">{bundles.length} models found</p>
+            {bundles.map((b: any) => {
+              const pickedMmproj = b.mmproj || (b.mmproj_ambiguous
+                ? b.mmproj_options?.find((m: any) => m.filename === mmprojChoice[b.id])
+                : null);
+              const missingPick = b.mmproj_ambiguous && !pickedMmproj;
               return (
-                <div key={f.filename} className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700">
-                  <div className="flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => isVision && toggleFile(f.filename)}
-                      className={`flex-1 min-w-0 text-left flex items-center gap-2 ${isVision ? "cursor-pointer" : "cursor-default"}`}
-                    >
-                      {isVision && (
-                        <span className={`h-4 w-4 shrink-0 rounded border flex items-center justify-center ${selectedFiles[f.filename] ? "bg-zinc-600 border-zinc-600" : "border-zinc-400"}`}>
-                          {selectedFiles[f.filename] && <Check className="h-3 w-3 text-white" />}
-                        </span>
-                      )}
-                      <span className="min-w-0">
-                        <span className="text-sm truncate block">{f.filename}</span>
-                        <span className="text-xs text-zinc-500">{f.human_size}{isM ? " · mmproj" : " · model"}</span>
-                      </span>
-                    </button>
-                    {!isVision && (
-                      <Button size="sm" variant="outline" className="rounded-xl shrink-0 ml-2"
-                        onClick={() => handleDownload(f.url, f.filename)}>
-                        <Download className="h-3 w-3 mr-1" /> Download
-                      </Button>
-                    )}
+                <div key={b.id} className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm truncate flex items-center gap-1.5">
+                        <span className="truncate">{b.main.filename}</span>
+                        {b.capabilities?.map((c: string) => (
+                          <Badge key={c} variant={c === "vision" ? "default" : "outline"}
+                            className={`text-[0.5rem] h-4 shrink-0 ${c === "vision" ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300" : ""}`}>
+                            {c}
+                          </Badge>
+                        ))}
+                      </div>
+                      <div className="text-xs text-zinc-500">
+                        {b.human_size}{pickedMmproj ? ` · mmproj: ${pickedMmproj.filename}` : ""}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="outline" className="rounded-xl shrink-0"
+                      onClick={() => handleBundleDownload(b)} disabled={missingPick}>
+                      <Download className="h-3 w-3 mr-1" /> Download
+                    </Button>
                   </div>
+                  {b.mmproj_ambiguous && (
+                    <select
+                      aria-label={`mmproj for ${b.id}`}
+                      value={mmprojChoice[b.id] || ""}
+                      onChange={(e) => setMmprojChoice(prev => ({ ...prev, [b.id]: e.target.value }))}
+                      className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1 text-xs">
+                      <option value="">Select a vision projector…</option>
+                      {b.mmproj_options.map((m: any) => (
+                        <option key={m.filename} value={m.filename}>{m.filename}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
 
-        {/* Vision: download selected pair */}
-        {isVision && repoInfo?.files?.length > 0 && (
-          <>
-            <Button size="sm" className="w-full rounded-xl gap-1" onClick={handleDownloadSelected} disabled={!canDownload}>
-              <Download className="h-4 w-4" />
-              {`Download selected (${selectedMain.length + selectedMmproj.length})`}
-            </Button>
-            {!canDownload && (
-              <p className="text-xs text-amber-600">Select one main model and one mmproj to download the bundle.</p>
-            )}
-          </>
-        )}
-
         {/* MLX repo info */}
         {!isGGUF && repoInfo && (
           <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-700">
             <div className="flex items-center gap-2 text-sm">
-              <Check className="h-4 w-4 text-green-500" />
               <span className="font-medium">{repoInfo.repo_id}</span>
             </div>
             <Button size="sm" className="mt-3 rounded-xl" onClick={handleDownloadMLX} disabled={mlxDownloading}>
