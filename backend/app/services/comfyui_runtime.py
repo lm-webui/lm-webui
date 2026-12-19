@@ -330,7 +330,7 @@ class ComfyUIRuntime:
 # so routes/comfyui.py and local_image.py keep importing from one place.
 from app.services.comfyui_models import (  # noqa: E402
     MODEL_ASSETS, MODEL_CATALOG, asset_entries, available_models, build_workflow,
-    catalog_entries, checkpoint_for, model_missing,
+    bundle_entries, catalog_entries, checkpoint_for, model_files, model_missing,
 )
 
 # ── Install ───────────────────────────────────────────────────────────────
