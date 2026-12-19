@@ -24,6 +24,7 @@ class _Session:
 
     def get(self, url, **kw):
         self.urls.append(url)
+        self.headers = kw.get("headers")
         return _Resp()
 
 
@@ -33,7 +34,8 @@ def test_strata_url_and_model_discovery():
 
     session = _Session()
     p._session = session
-    models = asyncio.run(p.list_models())
+    models = asyncio.run(p.list_models("test-key"))
     assert session.urls == ["http://127.0.0.1:8080/v1/models"]
+    assert session.headers == {"Authorization": "Bearer test-key"}
     assert [m.id for m in models] == ["Qwen3.8-32B"]
     assert models[0].provider == "strata"

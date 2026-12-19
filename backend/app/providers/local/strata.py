@@ -19,11 +19,12 @@ class StrataProvider(OpenAICompatProvider):
         super().__init__(provider_id="strata", name="Strata", api_base=base_url)
 
     async def list_models(self, api_key: Optional[str] = None) -> List[ModelMetadata]:
-        # No key check and no Authorization header: the stored value for local providers is the
-        # URL, and Strata serves the model without auth unless the user opted into a key.
+        # Strata may run with an API key (Authorization: Bearer <key>) or none locally.
         session = await self.get_session()
+        key = self._decrypt_api_key(api_key)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
         try:
-            async with session.get(f"{self._api_base}/models") as resp:
+            async with session.get(f"{self._api_base}/models", headers=headers) as resp:
                 if resp.status != 200:
                     return []
                 data = await resp.json()

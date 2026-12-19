@@ -41,7 +41,7 @@ export function ApiKeysTab() {
     if (providers.find(p => p.id === providerId)?.type === "local") {
       const lastUrl = localStorage.getItem(`last_url_${providerId}`);
       if (lastUrl) {
-        if (providerId === "custom_api") setBaseUrl(lastUrl);
+        if (providerId === "custom_api" || providerId === "strata") setBaseUrl(lastUrl);
         else setApiKey(lastUrl);
       }
     }
@@ -90,7 +90,7 @@ export function ApiKeysTab() {
     setVisionEnabled(false);
     // Load last used URL for local providers
     loadLastUsedUrl(selectedProvider);
-    if (selectedProvider === "custom_api" && isConfigured) {
+    if ((selectedProvider === "custom_api" || selectedProvider === "strata") && isConfigured) {
       getApiKey(selectedProvider).then((config) => {
         setBaseUrl(config.base_url || "");
         setModelName(config.model || "");
@@ -161,8 +161,19 @@ export function ApiKeysTab() {
         return;
       }
     }
+    if (selectedProvider === "strata") {
+      try {
+        const u = new URL(baseUrl.trim().startsWith("http") ? baseUrl.trim() : `http://${baseUrl.trim()}`);
+        if (!["http:", "https:"].includes(u.protocol)) throw new Error();
+      } catch {
+        toast.error("Please enter a valid Strata URL (e.g. http://127.0.0.1:8080/v1)");
+        return;
+      }
+    }
     const validation = selectedProvider === "custom_api"
       ? { isValid: !!apiKey.trim(), error: "Custom API key is required" }
+      : selectedProvider === "strata"
+      ? { isValid: true }
       : validateInput(selectedProvider, apiKey);
     if (!validation.isValid) {
       toast.error(validation.error || `Please enter a valid ${currentProvider?.type === "local" ? "server URL" : "API key"} for ${currentProvider?.name}`);
@@ -170,12 +181,12 @@ export function ApiKeysTab() {
     }
 
     try {
-      await addApiKey(selectedProvider, apiKey, selectedProvider === "custom_api" ? baseUrl : undefined, selectedProvider === "custom_api" ? modelName : undefined, visionEnabled);
+      await addApiKey(selectedProvider, apiKey, selectedProvider === "custom_api" || selectedProvider === "strata" ? baseUrl : undefined, selectedProvider === "custom_api" ? modelName : undefined, visionEnabled);
       setStoredApiKeys(prev => ({ ...prev, [selectedProvider]: true }));
 
       // Save last used URL for local providers
       if (currentProvider?.type === "local") {
-        saveLastUsedUrl(selectedProvider, selectedProvider === "custom_api" ? baseUrl : apiKey);
+        saveLastUsedUrl(selectedProvider, selectedProvider === "custom_api" || selectedProvider === "strata" ? baseUrl : apiKey);
       }
 
       setApiKey(""); // Clear input
@@ -221,8 +232,12 @@ export function ApiKeysTab() {
       toast.error("Custom API URL and model name are required to test");
       return;
     }
+    if (selectedProvider === "strata" && !isConfigured && !baseUrl.trim()) {
+      toast.error("Please enter the Strata server URL to test");
+      return;
+    }
     // If not configured and no API key entered, show error
-    if (!isConfigured && !apiKey?.trim()) {
+    if (!isConfigured && !apiKey?.trim() && !(selectedProvider === "strata" && baseUrl.trim())) {
       toast.error(`Please enter a ${currentProvider?.type === "local" ? "server URL" : "API key"} for ${currentProvider?.name} to test`);
       return;
     }
@@ -241,12 +256,12 @@ export function ApiKeysTab() {
 
     try {
       // Save the key so connection testing can use it
-      if (!isConfigured && apiKey) {
+      if (!isConfigured && (apiKey || (selectedProvider === "strata" && baseUrl.trim()))) {
         // Save the API key/URL first
-        await addApiKey(selectedProvider, apiKey, selectedProvider === "custom_api" ? baseUrl : undefined, selectedProvider === "custom_api" ? modelName : undefined, visionEnabled);
+        await addApiKey(selectedProvider, apiKey, selectedProvider === "custom_api" || selectedProvider === "strata" ? baseUrl : undefined, selectedProvider === "custom_api" ? modelName : undefined, visionEnabled);
         // Save last used URL for local providers
         if (currentProvider?.type === "local") {
-          saveLastUsedUrl(selectedProvider, selectedProvider === "custom_api" ? baseUrl : apiKey);
+          saveLastUsedUrl(selectedProvider, selectedProvider === "custom_api" || selectedProvider === "strata" ? baseUrl : apiKey);
         }
         // Update state to reflect it's now configured
         setStoredApiKeys(prev => ({ ...prev, [selectedProvider]: true }));
@@ -403,7 +418,7 @@ export function ApiKeysTab() {
                       Test
                     </Button>
 
-                    {isConfigured && selectedProvider !== "custom_api" ? (
+                    {isConfigured && selectedProvider !== "custom_api" && selectedProvider !== "strata" ? (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -418,7 +433,7 @@ export function ApiKeysTab() {
                         variant="ghost"
                         size="sm"
                         onClick={handleSaveApiKey}
-                        disabled={!apiKey?.trim()}
+                        disabled={!apiKey?.trim() && !(selectedProvider === "strata" && baseUrl.trim())}
                         className="h-8 w-8 p-0 text-green-500 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950"
                         title="Save API key"
                       >
@@ -428,8 +443,12 @@ export function ApiKeysTab() {
                   </div>
                 </div>
 
-                {!isConfigured || selectedProvider === "custom_api" ? (
+                {!isConfigured || selectedProvider === "custom_api" || selectedProvider === "strata" ? (
                   <div className="space-y-2">
+                    {selectedProvider === "strata" && <>
+                      <Label htmlFor="strata-url" className="text-sm">Server URL</Label>
+                      <Input id="strata-url" type="text" placeholder="http://127.0.0.1:8080/v1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="text-sm" />
+                    </>}
                     {selectedProvider === "custom_api" && <>
                       <Label htmlFor="custom-api-url" className="text-sm">Provider URL</Label>
                       <Input id="custom-api-url" type="text" placeholder="https://provider.example/v1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="text-sm" />
@@ -441,18 +460,20 @@ export function ApiKeysTab() {
                       </label>
                     </>}
                     <Label htmlFor="api-key-input" className="text-sm">
-                      {selectedProvider === "custom_api" ? "API Key" : currentProvider?.type === "local" ? "Server URL" : "API Key"}
+                      {selectedProvider === "custom_api" ? "API Key" : selectedProvider === "strata" ? "API Key (optional)" : currentProvider?.type === "local" ? "Server URL" : "API Key"}
                     </Label>
                     <Input
                       id="api-key-input"
-                      type={currentProvider?.type === "local" && selectedProvider !== "custom_api" ? "text" : "password"}
-                      placeholder={selectedProvider === "custom_api" ? "api_key..." : currentProvider?.placeholder}
+                      type={currentProvider?.type === "local" && selectedProvider !== "custom_api" && selectedProvider !== "strata" ? "text" : "password"}
+                      placeholder={selectedProvider === "strata" ? "leave blank if Strata has no API key" : selectedProvider === "custom_api" ? "api_key..." : currentProvider?.placeholder}
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       className="text-sm"
                     />
                     <div className="text-xs text-zinc-500/70 dark:text-zinc-400/70">
-                      {selectedProvider === "custom_api"
+                      {selectedProvider === "strata"
+                        ? "Sends Authorization: Bearer <API key> to http://127.0.0.1:8080/v1. Leave the key blank if Strata runs without one."
+                        : selectedProvider === "custom_api"
                         ? "Requests use the OpenAI-compatible /chat/completions endpoint."
                         : currentProvider?.type === "local"
                         ? "Enter the server URL (e.g., http://localhost:11434, http://{server_ip}:11434)"

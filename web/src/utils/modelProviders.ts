@@ -70,7 +70,7 @@ export const PROVIDERS: Record<string, Provider> = {
   },
   strata: {
     id: "strata", name: "Strata", icon: FaStream, color: "text-emerald-500",
-    type: "local", placeholder: "http://127.0.0.1:8080", categories: ["model", "api"],
+    type: "local", placeholder: "http://127.0.0.1:8080/v1", categories: ["model", "api"],
   },
   custom_api: {
     id: "custom_api", name: "Custom API", icon: TbApi, color: "text-orange-500",
