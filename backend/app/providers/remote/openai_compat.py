@@ -36,7 +36,8 @@ class OpenAICompatProvider(BaseProvider):
 
     def _build_payload(self, request: GenerateRequest, stream: bool = False) -> Dict[str, Any]:
         """Build the API payload, conditionally excluding unsupported params."""
-        model_lower = request.model.lower() if request.model else ""
+        # Vendor-prefixed ids (OpenRouter: "openai/gpt-4o") must be checked by their model part.
+        model_lower = request.model.lower().rsplit("/", 1)[-1] if request.model else ""
         needs_completion_tokens = (
             model_lower.startswith("o") or
             model_lower.startswith("gpt-5") or

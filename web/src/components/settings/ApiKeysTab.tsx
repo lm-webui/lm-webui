@@ -24,7 +24,7 @@ export function ApiKeysTab() {
   const [isLoadingApiKeys, setIsLoadingApiKeys] = useState(false);
 
   // Provider configuration - sourced from centralized PROVIDERS (canonical icons)
-  const providerOrder = ["openai", "google", "anthropic", "xai", "deepseek", "vllm", "lmstudio", "ollama", "custom_api"];
+  const providerOrder = ["openai", "google", "anthropic", "xai", "deepseek", "openrouter", "vllm", "strata", "lmstudio", "ollama", "custom_api"];
   const providers = providerOrder
     .map((id) => PROVIDERS[id])
     .filter((p): p is Provider => !!p)

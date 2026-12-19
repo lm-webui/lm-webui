@@ -7,6 +7,7 @@ from .interface import Provider
 from .remote.openai import OpenAIProvider
 from .remote.xai import XAIProvider
 from .remote.deepseek import DeepSeekProvider
+from .remote.openrouter import OpenRouterProvider
 from .remote.vllm import VLLMProvider
 from .remote.gemini import GeminiProvider
 from .remote.anthropic import AnthropicProvider
@@ -14,6 +15,7 @@ from .local.gguf import GGUFProvider
 from .local.ollama import OllamaProvider
 from .local.mlx import MLXProvider
 from .local.comfyui import ComfyUIProvider
+from .local.strata import StrataProvider
 
 
 class ProviderFactory:
@@ -26,6 +28,7 @@ class ProviderFactory:
         "openai": OpenAIProvider,  # api.openai.com
         "xai": XAIProvider,        # xAI (Grok) - OpenAI wire protocol
         "deepseek": DeepSeekProvider,
+        "openrouter": OpenRouterProvider,
         "vllm": VLLMProvider,      # local server
         "google": GeminiProvider,  # Google Gemini
         "gemini": GeminiProvider,  # alias
@@ -34,6 +37,7 @@ class ProviderFactory:
         "gguf": GGUFProvider,      # direct llama.cpp
         "mlx": MLXProvider,        # Apple Silicon MLX
         "comfyui": ComfyUIProvider,  # local ComfyUI image gen
+        "strata": StrataProvider,  # local Strata server
     }
 
     @classmethod

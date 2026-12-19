@@ -2,8 +2,9 @@
 // Single source of truth for provider UI config across the app.
 import type { ComponentType } from "react";
 import { RiOpenaiFill, RiAnthropicFill, RiGeminiFill, RiGrokAiFill, RiImageAiFill } from "react-icons/ri";
-import { SiOllama, SiDeepseek, SiVllm, SiLmstudio, SiHuggingface, SiApple } from "react-icons/si";
+import { SiOllama, SiDeepseek, SiVllm, SiLmstudio, SiHuggingface, SiApple, SiOpenrouter } from "react-icons/si";
 import { TbApi } from "react-icons/tb";
+import { FaStream } from "react-icons/fa";
 
 export type ProviderType = "cloud" | "local";
 export type ProviderCategory = "model" | "api" | "image";
@@ -55,6 +56,10 @@ export const PROVIDERS: Record<string, Provider> = {
     id: "deepseek", name: "DeepSeek", icon: SiDeepseek, type: "cloud",
     placeholder: "sk-...", requiresApiKey: true, categories: ["api"],
   },
+  openrouter: {
+    id: "openrouter", name: "OpenRouter", icon: SiOpenrouter, type: "cloud",
+    placeholder: "sk-or-v1-...", requiresApiKey: true, categories: ["model", "api"],
+  },
   vllm: {
     id: "vllm", name: "vLLM", icon: SiVllm, type: "local",
     placeholder: "http://localhost:8000", categories: ["api"],
@@ -62,6 +67,10 @@ export const PROVIDERS: Record<string, Provider> = {
   lmstudio: {
     id: "lmstudio", name: "LM Studio", icon: SiLmstudio, type: "local",
     placeholder: "http://localhost:1234", categories: ["api"],
+  },
+  strata: {
+    id: "strata", name: "Strata", icon: FaStream, color: "text-emerald-500",
+    type: "local", placeholder: "http://127.0.0.1:8080", categories: ["model", "api"],
   },
   custom_api: {
     id: "custom_api", name: "Custom API", icon: TbApi, color: "text-orange-500",
@@ -88,12 +97,15 @@ export const PROVIDER_MAPPING = {
   'gguf': 'gguf',
   'mlx': 'mlx',
   'custom_api': 'custom_api',
+  'openrouter': 'openrouter',
+  'strata': 'strata',
 } as const;
 
 export const PROVIDERS_REQUIRING_API_KEY = [
   'openai',
   'google',
   'custom_api',
+  'openrouter',
 ] as const;
 
 export type ProviderId = keyof typeof PROVIDER_MAPPING;

@@ -2,7 +2,7 @@
 from typing import Optional
 from app.database.sqlite.connection_pool import database_manager
 
-LOCAL_PROVIDERS = {"ollama", "gguf", "mlx", "vllm", "comfyui"}
+LOCAL_PROVIDERS = {"ollama", "gguf", "mlx", "vllm", "strata", "comfyui"}
 
 def execution_boundary(provider: Optional[str]) -> str:
     if provider in LOCAL_PROVIDERS:

@@ -176,12 +176,12 @@ class OrchestratorController:
 
             # Check if user has a custom base URL stored (e.g. custom Ollama instance)
             base_url = None
-            if provider_id == "ollama":
+            if provider_id in {"ollama", "strata"}:
                 from app.security.encryption import decrypt_key
                 db = get_db()
                 row = db.execute(
                     "SELECT base_url FROM api_keys WHERE user_id = ? AND provider = ?",
-                    (user_id, "ollama"),
+                    (user_id, provider_id),
                 ).fetchone()
                 if row and row[0]:
                     try:

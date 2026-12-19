@@ -154,20 +154,24 @@ class ModelRegistry:
         anthropic_provider = ProviderFactory.get_provider("anthropic")
         xai_provider = ProviderFactory.get_provider("xai")
         deepseek_provider = ProviderFactory.get_provider("deepseek")
+        openrouter_provider = ProviderFactory.get_provider("openrouter")
         vllm_provider = ProviderFactory.get_provider("vllm")
         ollama_provider = ProviderFactory.get_provider("ollama")
         gguf_provider = ProviderFactory.get_provider("gguf")
         mlx_provider = ProviderFactory.get_provider("mlx")
+        strata_provider = ProviderFactory.get_provider("strata")
 
         openai_adapter = LegacyStrategyAdapter(openai_provider) if openai_provider else None
         google_adapter = LegacyStrategyAdapter(google_provider) if google_provider else None
         anthropic_adapter = LegacyStrategyAdapter(anthropic_provider) if anthropic_provider else None
         xai_adapter = LegacyStrategyAdapter(xai_provider) if xai_provider else None
         deepseek_adapter = LegacyStrategyAdapter(deepseek_provider) if deepseek_provider else None
+        openrouter_adapter = LegacyStrategyAdapter(openrouter_provider) if openrouter_provider else None
         vllm_adapter = LegacyStrategyAdapter(vllm_provider) if vllm_provider else None
         ollama_adapter = LegacyStrategyAdapter(ollama_provider) if ollama_provider else None
         gguf_adapter = LegacyStrategyAdapter(gguf_provider) if gguf_provider else None
         mlx_adapter = LegacyStrategyAdapter(mlx_provider) if mlx_provider else None
+        strata_adapter = LegacyStrategyAdapter(strata_provider) if strata_provider else None
 
         self._strategies: Dict[str, Any] = {
             "openai": openai_adapter,
@@ -176,10 +180,12 @@ class ModelRegistry:
             "anthropic": anthropic_adapter,
             "xai": xai_adapter,
             "deepseek": deepseek_adapter,
+            "openrouter": openrouter_adapter,
             "vllm": vllm_adapter,
             "ollama": ollama_adapter,
             "gguf": gguf_adapter,
             "mlx": mlx_adapter,
+            "strata": strata_adapter,
             "custom_api": None,
         }
         self._session: Optional[aiohttp.ClientSession] = None
@@ -215,6 +221,14 @@ class ModelRegistry:
             api_keys = self.get_user_api_keys(user_id)
             if "ollama_url" in api_keys:
                 new_provider = ProviderFactory.get_provider("ollama", base_url=api_keys["ollama_url"])
+                if new_provider:
+                    return LegacyStrategyAdapter(new_provider)
+
+        # Strata, like Ollama, may live at a user-configured URL.
+        if provider == "strata" and user_id:
+            config = self.get_user_api_config(user_id, "strata")
+            if config.get("base_url"):
+                new_provider = ProviderFactory.get_provider("strata", base_url=config["base_url"])
                 if new_provider:
                     return LegacyStrategyAdapter(new_provider)
 

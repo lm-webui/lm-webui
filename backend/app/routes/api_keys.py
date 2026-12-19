@@ -22,7 +22,7 @@ async def save_api_key(request: ApiKeyRequest, user_id: dict = Depends(get_curre
     
     # For local providers (lmstudio, ollama), we store URLs
     # For cloud providers, we encrypt the API key
-    local_providers = {"lmstudio", "ollama"}
+    local_providers = {"lmstudio", "ollama", "strata"}
 
     if request.provider == "custom_api":
         if not request.base_url or not request.base_url.strip():
@@ -114,7 +114,8 @@ async def list_api_keys(user_id: dict = Depends(get_current_user)):
         "GOOGLE_API_KEY": "google",
         "GEMINI_API_KEY": "google",
         "XAI_API_KEY": "xai",
-        "DEEPSEEK_API_KEY": "deepseek"
+        "DEEPSEEK_API_KEY": "deepseek",
+        "OPENROUTER_API_KEY": "openrouter"
     }
     
     for env_var, provider in env_mapping.items():
@@ -198,7 +199,7 @@ async def test_api_key(provider: str, user_id: dict = Depends(get_current_user))
     decrypted_key = decrypt_key(result[0])
     
     # For local providers, we need to test URL connectivity
-    local_providers = {"lmstudio", "ollama"}
+    local_providers = {"lmstudio", "ollama", "strata"}
     if provider in local_providers:
         # Test URL connectivity
         import aiohttp
@@ -217,7 +218,7 @@ async def test_api_key(provider: str, user_id: dict = Depends(get_current_user))
             timeout = aiohttp.ClientTimeout(total=5)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 # Try to get models endpoint
-                test_url = f"{url.rstrip('/v1')}/models" if provider == "lmstudio" else f"{url.rstrip('/v1')}/api/tags"
+                test_url = f"{url.rstrip('/v1')}/models" if provider in {"lmstudio", "strata"} else f"{url.rstrip('/v1')}/api/tags"
                 async with session.get(test_url) as response:
                     if response.status == 200:
                         return {"valid": True, "message": f"Successfully connected to {provider}"}
