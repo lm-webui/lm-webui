@@ -42,6 +42,16 @@ async def _describe(provider, images: list, message: str = "") -> str:
         return ""
 
 
+def _needs_vision(ctx: CapabilityContext) -> bool:
+    """Whether this request justifies starting the local vision runtime."""
+    if getattr(ctx, "image_mode", False):
+        return True
+    if getattr(ctx, "vision_mode", "direct") != "describe":
+        return True  # "direct" = a bare image question ("what's in this image")
+    msg = (ctx.chat_request.message or "").strip()
+    return bool(IMG_SIGNAL_RE.search(msg))
+
+
 def _user_vision_model(user_id: int) -> str:
     """Return the user's default vision model (Settings → Inference), or ''."""
     try:
@@ -262,5 +272,6 @@ async def execute(ctx: CapabilityContext) -> VisionResult:
             return VisionResult(images=images, provider=ctx.vision_provider, ready=True, text=desc)
     except Exception as exc:
         logger.warning("Vision config resolution failed: %s", exc)
+        ctx.vision_error = f"vision setup failed: {exc}"
     ctx.vision_ready = False
     return VisionResult(images=images, provider=None, ready=False)

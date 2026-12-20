@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Download,
   Eye,
@@ -173,41 +173,27 @@ export function Message({
     Record<string, boolean>
   >({});
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [lastStreamUpdate, setLastStreamUpdate] = useState<number | null>(null);
-  const [isStreamingActive, setIsStreamingActive] = useState(false);
+  const lastActivityRef = useRef(Date.now());
 
-
-  // Monitor streaming activity (feeds the stall detector below)
+  // Any content growth resets the stall clock; isLoading start/stop arms/disarms.
   useEffect(() => {
-    if (message.isLoading) {
-      setIsStreamingActive(true);
-      setLastStreamUpdate(Date.now());
-    } else {
-      setIsStreamingActive(false);
-    }
-  }, [message.isLoading]);
+    if (message.isLoading) lastActivityRef.current = Date.now();
+  }, [message.isLoading, message.content]);
 
-  // Check for streaming timeout
+  // Stall check: only while loading, and only when content has really been idle.
   useEffect(() => {
-    if (!isStreamingActive || !lastStreamUpdate) return;
-
-    const checkTimeout = () => {
-      const now = Date.now();
-      const timeSinceUpdate = now - lastStreamUpdate;
-
-      // If no update for 30 seconds, consider streaming stalled
-      if (timeSinceUpdate > 30000) {
-        setIsStreamingActive(false);
+    if (!message.isLoading) return;
+    const id = setInterval(() => {
+      if (Date.now() - lastActivityRef.current > 30000) {
         toast.warning("Streaming appears to have stalled", {
-          description: "The response may have stopped streaming.",
+          description: "No new tokens have arrived for 30 seconds.",
           duration: 5000,
         });
+        lastActivityRef.current = Date.now(); // re-arm so a resumed stream can warn again later
       }
-    };
-
-    const timeoutCheck = setInterval(checkTimeout, 5000);
-    return () => clearInterval(timeoutCheck);
-  }, [isStreamingActive, lastStreamUpdate]);
+    }, 5000);
+    return () => clearInterval(id);
+  }, [message.isLoading]);
 
   const detectCodeLanguage = (content: string): string => {
     for (const [lang, pattern] of Object.entries(CODE_LANGUAGE_PATTERNS)) {
