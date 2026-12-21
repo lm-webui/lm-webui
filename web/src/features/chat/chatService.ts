@@ -204,6 +204,7 @@ export class ChatService {
         show_raw_response: showRawResponse,
         signal: signal,
         conversation_id: sessionId, // Pass conversation ID to backend
+        session_id: sessionId,      // Per-conversation streaming lock key (else shared "rest-session")
         file_references: request.file_references || [],
         // Read from the request — it is the payload the caller built, and the options bag held a
         // second copy of the same value that this line used to prefer.

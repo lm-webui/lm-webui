@@ -211,6 +211,7 @@ class OrchestratorController:
                 provider = ProviderFactory.get_provider(provider_id or "", base_url=base_url) if base_url else ProviderFactory.get_provider(provider_id or "")
             if not provider:
                 yield ModelEvent.error(f"Provider {provider_id} not available")
+                yield ModelEvent.done()
                 return
             # Debug: log provider api_base to catch key-vs-URL confusion
             api_base = getattr(provider, '_api_base', 'unknown')
@@ -346,6 +347,7 @@ class OrchestratorController:
                     )
                 else:
                     yield ModelEvent.error("Image generation failed. Check your image provider.")
+                yield ModelEvent.done()
                 return
 
             # 4/5. Build messages + request via the chat capability, then stream.
@@ -365,6 +367,7 @@ class OrchestratorController:
             except Exception as e:
                 logger.error(f"Generation Error: {e}")
                 yield ModelEvent.error(str(e))
+                yield ModelEvent.done()
                 return
 
             # 6. Save Assistant Response — record the ACTUAL generating provider/model
@@ -440,6 +443,11 @@ class OrchestratorController:
                 except Exception as exc:
                     logger.warning("Summary scheduling failed: %s", exc)
 
+            # Done is emitted here, never inside `finally`: yielding from a finally breaks
+            # async-generator close (RuntimeError on client abort) and double-emits when the
+            # provider already sent its own done.
+            yield ModelEvent.done()
+
         finally:
             self.session_manager.stop_streaming(chat_request.sessionId)
             # Clean up provider's aiohttp session to avoid unclosed connector warnings
@@ -451,7 +459,6 @@ class OrchestratorController:
                     asyncio.ensure_future(session.close())
             except Exception:
                 pass
-            yield ModelEvent.done()
 
     async def cancel_chat(self, session_id: str) -> bool:
         """Cancel an active chat session"""

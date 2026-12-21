@@ -129,6 +129,7 @@ interface ChatRequest {
   signal?: AbortSignal; 
   show_raw_response?: boolean;  
   conversation_id?: string;
+  session_id?: string;
   file_references?: any[];
   web_search?: boolean;
   search_provider?: string;

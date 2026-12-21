@@ -184,7 +184,18 @@ class FileProcessor:
             out = engine(pil_image)
             if out is None:
                 return ""
-            texts = getattr(out, "txts", None) or []
+            # RapidOCR v3 → object with `.txts`; v2 → `([[box, text, score], ...], elapse)`
+            # (or a bare result list). Handle both so OCR never silently returns "".
+            texts = getattr(out, "txts", None)
+            if texts is None and isinstance(out, (tuple, list)):
+                items = out
+                if len(out) == 2 and isinstance(out[1], (int, float)):
+                    items = out[0] or []
+                texts = [
+                    it[1] for it in items
+                    if isinstance(it, (list, tuple)) and len(it) >= 2
+                ]
+            texts = texts or []
             return "\n".join(str(t).strip() for t in texts if t and str(t).strip())
         except Exception as exc:
             logger.warning("OCR failed: %s", exc)

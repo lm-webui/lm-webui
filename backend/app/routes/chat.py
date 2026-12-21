@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict, Any
 import logging
 import json
+import asyncio
 
 from app.security.auth.dependencies import get_current_user
 from app.orchestrator.controller import get_orchestrator
@@ -152,8 +153,19 @@ async def chat_stream(
         try:
             async for event in orchestrator.process_request(chat_req, user_id_int, conversation_id):
                 yield f"data: {event.to_json()}\n\n"
+        except asyncio.CancelledError:
+            # Client disconnected / aborted — nothing left to send.
+            logger.info("Chat stream cancelled by client")
+            return
         except Exception as exc:
             logger.error(f"Stream error: {exc}")
-            yield f"data: {ModelEvent.error(str(exc)).to_json()}\n\n"
+            try:
+                yield f"data: {ModelEvent.error(str(exc)).to_json()}\n\n"
+            except Exception:
+                pass
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
