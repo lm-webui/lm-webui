@@ -446,6 +446,8 @@ class GGUFConfigRequest(BaseModel):
     n_gpu_layers: int | None = None
     cache_type_k: str | None = None
     cache_type_v: str | None = None
+    parallel: int | None = Field(default=None, ge=1)
+    jinja: bool | None = None
 
 
 @router.get("/gguf/config")
@@ -487,6 +489,10 @@ async def get_gguf_gpu(_: dict = Depends(require_permission("models.read"))):
 
 @router.post("/gguf/gpu-install")
 async def install_gguf_gpu(_: dict = Depends(require_permission("models.install"))):
-    """Rebuild llama-cpp-python with detected GPU flags."""
+    """Rebuild llama-cpp-python with detected GPU flags.
+
+    Deprecated: text GGUF now runs via the managed llama-server binary (GPU support comes
+    with the binary). Kept so existing UI/clients don't break.
+    """
     from app.runtime.installer import get_runtime_installer
     return get_runtime_installer().install_gguf_gpu()

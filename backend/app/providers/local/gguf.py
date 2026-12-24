@@ -1,22 +1,28 @@
 """
 GGUF Provider Implementation
-Handles local GGUF models via llama-cpp-python with hardware-aware defaults.
+Runs local GGUF models in a managed ``llama-server`` subprocess (llama.cpp binary)
+bound to 127.0.0.1 and talks to it over the OpenAI-compatible HTTP API.
+
+Replaces the in-process ``llama-cpp-python`` path (kept only by the legacy
+installer rebuild script, deprecated): architecture support now tracks the
+llama-server binary instead of a rebuildable Python wheel.
 """
+import json
 import logging
-import asyncio
 import os
 from typing import List, Dict, Optional, Any, AsyncGenerator
+
 from ..base import BaseProvider
 from ..schemas import ModelMetadata, GenerateRequest, GenerateResponse, ModelEvent
 from app.core.error_handlers import ModelNotFoundError, ProviderError
 from app.runtime.lifecycle import lifecycle_for
-
-# Conditional import to allow running without llama-cpp installed (for testing/architecting)
-try:
-    from llama_cpp import Llama
-    HAS_LLAMA_CPP = True
-except ImportError:
-    HAS_LLAMA_CPP = False
+from .llama_server import (
+    LlamaServerManager,
+    build_chat_payload,
+    build_server_args,
+    classify_llama_error,
+    parse_sse_line,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +47,9 @@ def _resolve_model_path(name: str) -> Optional[str]:
         candidate = os.path.join(base, name)
         if os.path.isfile(candidate):
             return candidate
-        # Try with .gguf extension
         candidate_gguf = candidate + ".gguf" if not candidate.endswith(".gguf") else candidate
         if os.path.isfile(candidate_gguf):
             return candidate_gguf
-    # Bundle folders under models/gguf/<id>/ and legacy models/vision/<name>/.
     try:
         from app.services.gguf_manager import scan_bundles
         for b in scan_bundles():
@@ -56,20 +60,66 @@ def _resolve_model_path(name: str) -> Optional[str]:
     return None
 
 
+def _find_bundle_for_path(model_path: str) -> Optional[Dict[str, Any]]:
+    try:
+        from app.services.gguf_manager import scan_bundles
+        for b in scan_bundles():
+            if os.path.abspath(b["main"]) == os.path.abspath(model_path):
+                return b
+    except Exception:
+        pass
+    return None
+
+
+def _forbidden_ports() -> set[int]:
+    """Ports the text llama-server must never pick: FastAPI backend + vision server."""
+    ports: set[int] = set()
+    for env_key, default in (("APP_SERVER_PORT", 7070), ("VISION_PORT", 8081)):
+        try:
+            val = int(os.environ.get(env_key, "") or default)
+            if val:
+                ports.add(val)
+        except ValueError:
+            pass
+    try:
+        from app.core.config_manager import get_config
+        vision_port = int(getattr(get_config().vision, "port", 0) or 0)
+        if vision_port:
+            ports.add(vision_port)
+    except Exception:
+        pass
+    return ports
+
+
+def _error_message(exc: BaseException) -> str:
+    """Extract the human message from a ProviderError's ErrorResponse envelope."""
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, dict):
+        err = detail.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])
+    return str(exc)
+
+
 class GGUFProvider(BaseProvider):
-    """Provider for local GGUF models."""
+    """Provider for local GGUF models (managed llama-server subprocess)."""
 
     def __init__(self):
         super().__init__("gguf", "Local GGUF")
         self._models_dir = _get_models_base()
-        self._active_model = None
-        self._active_model_path = None
-        self._active_config = {}
         self._user_config: Dict[str, Any] = {}  # UI-driven overrides
-        self._lock = asyncio.Lock()
+        self._manager = LlamaServerManager(name="gguf", forbidden_ports=_forbidden_ports())
+
+    def _gguf_cfg(self):
+        try:
+            from app.core.config_manager import get_config
+            return get_config().gguf
+        except Exception:
+            return None
 
     def get_config(self) -> Dict[str, Any]:
         """Return the effective config (env defaults + user overrides + active model)."""
+        gguf_cfg = self._gguf_cfg()
         return {
             "n_ctx": self._resolve_param("GGUF_N_CTX", 8192, int),
             "n_gpu_layers": self._resolve_param("GGUF_N_GPU_LAYERS", _HW_SETTINGS.get("n_gpu_layers", -1), int),
@@ -79,19 +129,21 @@ class GGUFProvider(BaseProvider):
             "n_threads": self._resolve_param("GGUF_N_THREADS", _HW_SETTINGS.get("n_threads", 0), int),
             "use_mmap": self._resolve_param_bool("GGUF_USE_MMAP", _HW_SETTINGS.get("use_mmap", True)),
             "use_mlock": self._resolve_param_bool("GGUF_USE_MLOCK", _HW_SETTINGS.get("use_mlock", False)),
-            "model_loaded": self._active_model_path is not None,
-            "model_path": self._active_model_path,
+            "parallel": self._resolve_param("GGUF_PARALLEL", getattr(gguf_cfg, "parallel", 1), int),
+            "jinja": self._resolve_param_bool("GGUF_JINJA", getattr(gguf_cfg, "jinja", True)),
+            "server_port": self._manager.port,
+            "model_loaded": self._manager.running,
+            "model_path": self._manager.model_path or None,
         }
 
     def update_config(self, overrides: Dict[str, Any]) -> Dict[str, Any]:
-        """Apply user-configurable overrides. Only accepts safe keys.
-        Returns the updated effective config."""
-        allowed = {"n_ctx", "n_gpu_layers", "cache_type_k", "cache_type_v"}
+        """Apply user-configurable overrides. Only accepts safe keys."""
+        allowed = {"n_ctx", "n_gpu_layers", "cache_type_k", "cache_type_v", "parallel", "jinja"}
         for key, value in overrides.items():
             if key in allowed:
                 self._user_config[key] = value
-        # If a model is loaded, unload it so the next load picks up new config
-        if self._active_model:
+        # Unload so the next load picks up new config
+        if self._manager.running:
             self.unload_model()
         return self.get_config()
 
@@ -99,7 +151,10 @@ class GGUFProvider(BaseProvider):
         """Resolve a param: user_config > env > default."""
         param = key.removeprefix("GGUF_").lower()
         if param in self._user_config:
-            return self._user_config[param]
+            try:
+                return cast(self._user_config[param])
+            except (ValueError, TypeError):
+                return default
         try:
             val = os.environ.get(key)
             return cast(val) if val is not None else default
@@ -139,205 +194,150 @@ class GGUFProvider(BaseProvider):
         return models
 
     # ── Adjustable parameters ──────────────────────────────────────────
-    # These can be overridden via environment variables:
-    #
-    # GGUF_N_CTX            Context window size (default: 8192)
-    # GGUF_N_GPU_LAYERS     GPU layers to offload (-1 = all, 0 = CPU only)
-    # GGUF_FLASH_ATTN       Flash attention (1 = on, 0 = off)
-    # GGUF_CACHE_TYPE_K     Key cache type: f16, q8_0, q4_0 (default: q8_0)
-    # GGUF_CACHE_TYPE_V     Value cache type: f16, q8_0, q4_0 (default: q8_0)
-    # GGUF_N_THREADS        Number of CPU threads (default: auto from HW detection)
-    # GGUF_USE_MMAP         Memory-map model file (1 = on, 0 = off)
-    # GGUF_USE_MLOCK        Lock model in RAM (1 = on, 0 = off)
+    # GGUF_N_CTX / GGUF_N_GPU_LAYERS / GGUF_FLASH_ATTN / GGUF_CACHE_TYPE_K/V
+    # GGUF_PARALLEL / GGUF_JINJA / GGUF_SERVER_PORT (0 = ephemeral)
+    # LLAMA_SERVER_BIN / config.yaml `gguf:` section (server_bin, startup_timeout_s,
+    # extra_args, per-model `models:` overrides).
     # ────────────────────────────────────────────────────────────────────
 
-    def _load_model(self, model_path: str, n_ctx: Optional[int] = None):
-        """Load the model into memory (blocking), using hardware-aware defaults."""
-        if not HAS_LLAMA_CPP:
-            raise ProviderError("gguf", "llama-cpp-python not installed")
+    def _model_overrides(self, model_id: str) -> Dict[str, Any]:
+        gguf_cfg = self._gguf_cfg()
+        if gguf_cfg is not None and isinstance(getattr(gguf_cfg, "models", None), dict):
+            return gguf_cfg.models.get(model_id) or {}
+        return {}
 
-        if self._active_model_path == model_path and self._active_model:
-            return self._active_model
-
-        if self._active_model is not None:
-            self.unload_model()
-
-        # Resolve params: n_ctx from call arg > user_config > env > default
+    def _build_args_for(self, model_path: str, model_id: str):
         cfg = self.get_config()
-        n_ctx = n_ctx or cfg["n_ctx"]
-        flash_attn = cfg["flash_attn"]
-        n_gpu_layers = cfg["n_gpu_layers"]
-        n_threads = cfg["n_threads"] or None
-        cache_type_k = cfg["cache_type_k"]
-        cache_type_v = cfg["cache_type_v"]
-        use_mmap = cfg["use_mmap"]
-        use_mlock = cfg["use_mlock"]
+        gguf_cfg = self._gguf_cfg()
+        overrides = self._model_overrides(model_id)
+        bundle = _find_bundle_for_path(model_path) or {}
+        mmproj = overrides.get("mmproj") or bundle.get("mmproj")
+        extra = list(getattr(gguf_cfg, "extra_args", []) or []) + list(overrides.get("extra_args") or [])
 
-        config = {
-            "n_ctx": n_ctx,
-            "flash_attn": flash_attn,
-            "n_gpu_layers": n_gpu_layers,
-            "n_threads": n_threads,
-            "cache_type_k": cache_type_k,
-            "cache_type_v": cache_type_v,
-            "use_mmap": use_mmap,
-            "use_mlock": use_mlock,
-        }
+        def make_args(port: int) -> list[str]:
+            return build_server_args(
+                model_path,
+                n_ctx=cfg["n_ctx"],
+                n_gpu_layers=cfg["n_gpu_layers"],
+                flash_attn=cfg["flash_attn"],
+                cache_type_k=cfg["cache_type_k"],
+                cache_type_v=cfg["cache_type_v"],
+                parallel=cfg["parallel"],
+                jinja=cfg["jinja"],
+                mmproj=mmproj,
+                chat_template_file=overrides.get("chat_template_file"),
+                chat_template_kwargs=overrides.get("chat_template_kwargs"),
+                extra_args=extra,
+                port=port,
+            )
+        return make_args
 
-        logger.info(f"Loading GGUF model: {model_path} with config: {config}")
-
-        # Pre-validate the GGUF file before attempting load — catches corrupt/incomplete downloads
+    async def _ensure_loaded(self, model_meta: ModelMetadata) -> None:
+        """Start (or reuse) llama-server for the model. Lock held only around ensure."""
         try:
             from app.services.gguf_manager import validate_gguf_file
-            vresult = validate_gguf_file(model_path)
+            vresult = validate_gguf_file(model_meta.path)
             if not vresult.get("valid"):
                 raise ProviderError("gguf", f"Invalid GGUF file: {vresult.get('error', 'unknown')}")
         except ProviderError:
             raise
         except Exception:
-            pass  # validation itself failed — let the load attempt surface the real error
+            pass  # validation itself failed — let the server startup surface the real error
 
-        # Capture llama.cpp's stderr so the real failure reason surfaces to the user
-        import io
-        import contextlib
-        stderr_buf = io.StringIO()
+        gguf_cfg = self._gguf_cfg()
+        server_bin = getattr(gguf_cfg, "server_bin", "") or ""
+        binary_path = self._model_overrides(model_meta.id).get("binary_path") or ""
         try:
-            with contextlib.redirect_stderr(stderr_buf):
-                self._active_model = Llama(
-                    model_path=model_path,
-                    n_ctx=n_ctx,
-                    flash_attn=flash_attn,
-                    n_gpu_layers=n_gpu_layers,
-                    n_threads=n_threads,
-                    cache_type_k=cache_type_k,
-                    cache_type_v=cache_type_v,
-                    use_mmap=use_mmap,
-                    use_mlock=use_mlock,
-                    verbose=True,
-                )
-            self._active_model_path = model_path
-            self._active_config = config
-            lifecycle_for("gguf").set_model(os.path.basename(model_path))
-            logger.info(f"Model loaded successfully. Active config: {config}")
-            return self._active_model
-        except Exception as e:
-            self._active_model = None
-            self._active_model_path = None
-            self._active_config = {}
-            stderr_detail = stderr_buf.getvalue().strip() or str(e)
-            logger.error(f"Failed to load model {model_path}: {stderr_detail}")
+            requested_port = int(os.environ.get("GGUF_SERVER_PORT", "0") or 0)
+        except ValueError:
+            requested_port = 0
+        startup_timeout = self._resolve_param("GGUF_STARTUP_TIMEOUT", getattr(gguf_cfg, "startup_timeout_s", 180), int)
+        make_args = self._build_args_for(model_meta.path, model_meta.id)
+        await self._manager.ensure(
+            model_meta.path,
+            make_args,
+            server_bin=server_bin,
+            binary_path=binary_path,
+            requested_port=requested_port,
+            startup_timeout_s=startup_timeout,
+        )
 
-            # Vision/multimodal model detection for actionable guidance
-            VISION_HINTS = ["-v-", "vision", "-vl", "multimodal", "glm-4.6v"]
-            model_lower = model_path.lower()
-            if any(h in model_lower for h in VISION_HINTS):
-                hint = ("This looks like a vision/multimodal model — it may require a separate "
-                        "mmproj GGUF file, or a llama-cpp build with vision support.")
-            else:
-                hint = "The model file may be corrupt or incomplete — try re-downloading it."
-
-            raise ProviderError("gguf", f"Failed to load model: {stderr_detail}\n{hint}")
+    async def _resolve_meta(self, model_id: str) -> Optional[ModelMetadata]:
+        models = await self.list_models()
+        return next((m for m in models if m.id == model_id), None)
 
     def unload_model(self) -> None:
-        """Release the resident model before a switch or idle unload."""
-        model = self._active_model
-        self._active_model = None
-        self._active_model_path = None
-        self._active_config = {}
-        if model is not None:
-            del model
+        """Stop the llama-server process (SIGTERM + background reap) and clear state."""
+        self._manager.stop_now()
         lifecycle_for("gguf").mark_unloaded()
-
-    # ── generate, stream, _generate_blocking follow ──
-    # (unchanged from original — uses self._load_model above)
 
     async def generate(self, request: GenerateRequest) -> GenerateResponse:
         """Generate response (non-streaming)."""
         async with lifecycle_for("gguf").generation(request.model):
-            async with self._lock:
-                # Find model path
-                models = await self.list_models()
-                model_meta = next((m for m in models if m.id == request.model), None)
-                if not model_meta or not model_meta.path:
-                    raise ModelNotFoundError("gguf", f"Model {request.model} not found")
-                try:
-                    response = await asyncio.to_thread(self._generate_blocking, model_meta.path, request)
-                    return response
-                except Exception as e:
-                    lifecycle_for("gguf").set_state("failed", str(e))
-                    raise ProviderError("gguf", f"Generation failed: {e}")
-
-    def _generate_blocking(self, model_path: str, request: GenerateRequest) -> GenerateResponse:
-        """Blocking generation logic."""
-        # Use appropriate context size - don't use max_tokens as n_ctx
-        # Falls back to _load_model's default (8192, overridable via GGUF_N_CTX)
-        n_ctx = getattr(request, 'n_ctx', None)
-        llm = self._load_model(model_path, n_ctx)
-        max_tokens = min(request.max_tokens, max(1, llm.n_ctx() - 1))
-        
-        output = llm.create_chat_completion(
-            messages=request.messages,
-            max_tokens=max_tokens,
-            temperature=request.temperature,
-            stop=request.stop or [],
-            stream=False
-        )
-        
-        content = output["choices"][0]["message"]["content"]
-        usage = output.get("usage", {})
-        
-        return GenerateResponse(
-            content=content,
-            usage=usage,
-            finish_reason=output["choices"][0]["finish_reason"]
-        )
+            model_meta = await self._resolve_meta(request.model)
+            if not model_meta or not model_meta.path:
+                raise ModelNotFoundError("gguf", f"Model {request.model} not found")
+            try:
+                await self._ensure_loaded(model_meta)
+                payload = build_chat_payload(request, stream=False, n_ctx=self.get_config()["n_ctx"])
+                output = await self._manager.post_json(payload)
+                choice = (output.get("choices") or [{}])[0]
+                content = (choice.get("message") or {}).get("content") or ""
+                return GenerateResponse(
+                    content=content,
+                    usage=output.get("usage", {}),
+                    finish_reason=choice.get("finish_reason"),
+                )
+            except ProviderError as e:
+                lifecycle_for("gguf").set_state("failed", str(e))
+                raise
+            except Exception as e:
+                lifecycle_for("gguf").set_state("failed", str(e))
+                raise ProviderError("gguf", f"Generation failed: {classify_llama_error(str(e))}")
 
     async def stream(self, request: GenerateRequest) -> AsyncGenerator[ModelEvent, None]:
-        """Stream response."""
+        """Stream response (SSE from llama-server)."""
         async with lifecycle_for("gguf").generation(request.model):
-            models = await self.list_models()
-            model_meta = next((m for m in models if m.id == request.model), None)
+            model_meta = await self._resolve_meta(request.model)
             if not model_meta or not model_meta.path:
                 yield ModelEvent.error(f"Model {request.model} not found")
                 return
+            stream_gen = None
             try:
-                n_ctx = getattr(request, 'n_ctx', None)
-                queue = asyncio.Queue()
-                loop = asyncio.get_running_loop()
-
-                def producer():
-                    try:
-                        llm = self._load_model(model_meta.path, n_ctx)
-                        max_tokens = min(request.max_tokens, max(1, llm.n_ctx() - 1))
-                        stream = llm.create_chat_completion(
-                            messages=request.messages,
-                            max_tokens=max_tokens,
-                            temperature=request.temperature,
-                            stop=request.stop or [],
-                            stream=True,
-                        )
-                        loop.call_soon_threadsafe(queue.put_nowait, ModelEvent.typing())
-                        for chunk in stream:
-                            delta = chunk["choices"][0].get("delta", {})
-                            content = delta.get("content")
-                            if content:
-                                loop.call_soon_threadsafe(queue.put_nowait, ModelEvent.token(content))
-                        loop.call_soon_threadsafe(queue.put_nowait, ModelEvent.done())
-                    except Exception as e:
-                        loop.call_soon_threadsafe(queue.put_nowait, ModelEvent.error(str(e)))
-                    finally:
-                        loop.call_soon_threadsafe(queue.put_nowait, None)
-
-                import threading
-                threading.Thread(target=producer, daemon=True).start()
-                while True:
-                    event = await queue.get()
-                    if event is None:
-                        break
-                    yield event
+                await self._ensure_loaded(model_meta)
+                yield ModelEvent.typing()
+                payload = build_chat_payload(request, stream=True, n_ctx=self.get_config()["n_ctx"])
+                stream_gen = self._manager.stream_sse(payload)
+                async for line in stream_gen:
+                    chunk = parse_sse_line(line)
+                    if chunk is None:
+                        if (line or "").strip() == "data: [DONE]":
+                            break
+                        continue
+                    if isinstance(chunk, dict) and chunk.get("error"):
+                        yield ModelEvent.error(classify_llama_error(self._manager.stderr_tail(), json.dumps(chunk)))
+                        return
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    content = delta.get("content")
+                    if content:
+                        yield ModelEvent.token(content)
+                yield ModelEvent.done()
+            except ProviderError as e:
+                lifecycle_for("gguf").set_state("failed", str(e))
+                yield ModelEvent.error(_error_message(e))
             except Exception as e:
                 lifecycle_for("gguf").set_state("failed", str(e))
-                yield ModelEvent.error(str(e))
+                yield ModelEvent.error(classify_llama_error(self._manager.stderr_tail(), str(e)))
+            finally:
+                if stream_gen is not None:
+                    try:
+                        await stream_gen.aclose()
+                    except Exception:
+                        pass
+
 
 def get_gguf_provider() -> GGUFProvider:
     # Runtime routes and chat must configure/use the same provider instance.

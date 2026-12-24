@@ -47,3 +47,11 @@ vision:
   flash_attn: "on"
   cache_type_k: "q8_0"
   cache_type_v: "q8_0"
+
+gguf:
+  server_bin: ""          # empty = auto-detect (LLAMA_SERVER_BIN env > PATH > ~/.lmwebui/bin)
+  parallel: 1
+  jinja: true
+  startup_timeout_s: 180
+  extra_args: []
+  models: {}              # per-model overrides: {mmproj?, chat_template_file?, chat_template_kwargs?, extra_args?}

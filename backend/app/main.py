@@ -196,7 +196,17 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(initialize_app())
 
     yield
-    # No per-session cleanup needed — orchestrator handles session lifecycle
+    # Stop managed llama-server subprocesses so no model process survives shutdown and holds VRAM.
+    try:
+        from app.providers.local.gguf import get_gguf_provider
+        get_gguf_provider().unload_model()
+    except Exception as e:
+        logger.warning("Failed to stop GGUF llama-server on shutdown: %s", e)
+    try:
+        from app.runtime.vision_runtime import vision_runtime
+        vision_runtime.stop()
+    except Exception as e:
+        logger.warning("Failed to stop vision runtime on shutdown: %s", e)
 
 app = FastAPI(lifespan=lifespan)
 

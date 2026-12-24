@@ -166,6 +166,16 @@ class VisionConfig(BaseModel):
     cache_type_v: str = Field(default="q8_0", description="KV cache type for V")
 
 
+class GGUFConfig(BaseModel):
+    """Text GGUF (llama-server subprocess) launch configuration."""
+    server_bin: str = Field(default="", description="Path to llama-server binary (empty = auto-detect; env LLAMA_SERVER_BIN)")
+    parallel: int = Field(default=1, ge=1, description="llama-server --parallel slots")
+    jinja: bool = Field(default=True, description="Enable --jinja (use model's embedded chat template)")
+    startup_timeout_s: int = Field(default=180, ge=10, description="Seconds to wait for llama-server /health")
+    extra_args: list[str] = Field(default_factory=list, description="Extra llama-server CLI args appended to every launch")
+    models: dict = Field(default_factory=dict, description="Per-model overrides: {mmproj?, chat_template_file?, chat_template_kwargs?, extra_args?}")
+
+
 class ComfyUIConfig(BaseModel):
     """ComfyUI image-generation runtime (managed headless engine)."""
     port: int = Field(default=8188, ge=1, le=65535, description="ComfyUI server port")
@@ -189,6 +199,7 @@ class AppConfig(BaseModel):
     rag: RAGConfig = Field(default_factory=RAGConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     vision: VisionConfig = Field(default_factory=VisionConfig)
+    gguf: GGUFConfig = Field(default_factory=GGUFConfig)
     comfyui: ComfyUIConfig = Field(default_factory=ComfyUIConfig)
     
     class Config:
