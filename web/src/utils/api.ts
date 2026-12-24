@@ -115,10 +115,6 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
   }
 }
 
-function isAuthenticated(): boolean {
-  return useAuth.getState().isAuthenticated;
-}
-
 interface ChatRequest {
   message: string;
   provider: string;
@@ -403,63 +399,17 @@ export async function searchQuery(query: string): Promise<Array<{title: string, 
   return response;
 }
 
-export async function generateDocx(req: ChatRequest): Promise<string> {
-  // Retrieve API key for document generation
-  let apiKeyToUse = req.api_key;
-  if (!apiKeyToUse && isAuthenticated() && req.provider === "openai") {
-    // The backend is the source of truth for keys; nothing writes them to localStorage.
-    const apiKeyData = await authFetch(`${API_BASE_URL}/api/api_keys/openai`);
-    apiKeyToUse = apiKeyData.api_key;
-  }
-
-  const requestWithKey = { ...req, api_key: apiKeyToUse };
-  const response = await authFetch(`${API_BASE_URL}/api/generate/docx`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestWithKey)
-  });
-  return response.file;
-}
-
-export async function generateXlsx(req: ChatRequest): Promise<string> {
-  // Retrieve API key for spreadsheet generation
-  let apiKeyToUse = req.api_key;
-  if (!apiKeyToUse && isAuthenticated() && req.provider === "openai") {
-    // The backend is the source of truth for keys; nothing writes them to localStorage.
-    const apiKeyData = await authFetch(`${API_BASE_URL}/api/api_keys/openai`);
-    apiKeyToUse = apiKeyData.api_key;
-  }
-
-  const requestWithKey = { ...req, api_key: apiKeyToUse };
-  const response = await authFetch(`${API_BASE_URL}/api/generate/xlsx`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestWithKey)
-  });
-  return response.file;
-}
+// ponytail: generateDocx/generateXlsx removed — they called /api/generate/docx|xlsx, which
+// never existed in the backend. If revived, resolve the key server-side like generateImage.
 
 export async function generateImage(req: ChatRequest, conversationId?: string): Promise<string> {
-  // Retrieve API key based on provider for image generation
-  let apiKeyToUse = req.api_key;
-  if (!apiKeyToUse && isAuthenticated()) {
-    // Use centralized provider mapping. Keys live in the backend — nothing writes them
-    // to localStorage, so a localStorage fallback would only ever return stale values.
-    const backendProvider = (PROVIDER_MAPPING as any)[req.provider] || req.provider;
-    const apiKeyData = await authFetch(`${API_BASE_URL}/api/api_keys/${backendProvider}`);
-    apiKeyToUse = apiKeyData.api_key;
-  }
-
+  // The stored key is resolved server-side from the encrypted store — never fetch plaintext here.
   // Backend unified endpoint expects: { provider, model, prompt, params }
   const imageRequest: any = {
     provider: req.provider,
     model: req.model,
     prompt: (req as any).prompt || req.message,
-    api_key: apiKeyToUse,
+    api_key: req.api_key || undefined,
     params: (req as any).params || { size: "1024x1024" },
   };
 
@@ -864,7 +814,7 @@ export async function addApiKey(provider: string, apiKey: string, baseUrl?: stri
   });
 }
 
-export async function getApiKey(provider: string): Promise<{ api_key: string; base_url?: string; model?: string; vision_enabled?: boolean }> {
+export async function getApiKey(provider: string): Promise<{ has_api_key: boolean; api_key_last4?: string; base_url?: string; model?: string; vision_enabled?: boolean }> {
   return await authFetch(`${API_BASE_URL}/api/api_keys/${provider}`);
 }
 

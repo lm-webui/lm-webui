@@ -163,9 +163,15 @@ async def get_api_key(provider: str, user_id: dict = Depends(get_current_user)):
         result = (result[0], None, None, 0) if result else None
 
     if result:
-        decrypted_key = decrypt_key(result[0])
-        response = {"api_key": decrypted_key}
-        
+        # Metadata only — the plaintext key never leaves the server; callers that need it
+        # (chat, image generation) resolve it server-side from the encrypted store.
+        response = {"has_api_key": True}
+        try:
+            decrypted_key = decrypt_key(result[0])
+            response["api_key_last4"] = decrypted_key[-4:] if decrypted_key else ""
+        except Exception:
+            pass
+
         # If we have a base_url, decrypt and add it
         if result[1]:
             try:
@@ -177,7 +183,7 @@ async def get_api_key(provider: str, user_id: dict = Depends(get_current_user)):
             response["model"] = result[2]
         if len(result) > 3:
             response["vision_enabled"] = bool(result[3])
-                
+
         return response
     else:
         raise HTTPException(404, "API key not found for this provider")

@@ -27,7 +27,7 @@ export function HardwareStatus() {
     const BASE = import.meta.env.VITE_BACKEND_URL || "";
     const fetchHardware = async () => {
       try {
-        const res = await fetch(`${BASE}/api/hardware`);
+        const res = await fetch(`${BASE}/api/hardware`, { credentials: "include" });
         if (!res.ok) return;
         const text = await res.text();
         let data: any;

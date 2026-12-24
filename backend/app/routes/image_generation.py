@@ -92,11 +92,20 @@ async def generate_image(
     if raw_size == "auto":
         raw_size = None
 
+    # Resolve the provider key server-side (frontend never receives plaintext keys).
+    api_key = (request.get("api_key") or "").strip() or None
+    if not api_key:
+        try:
+            from app.services.model_registry import get_model_registry
+            api_key = get_model_registry().get_user_api_keys(user_id["id"]).get(provider)
+        except Exception as e:
+            logger.warning(f"Failed to resolve stored API key for {provider}: {e}")
+
     chat_req = ChatRequest(
         message=prompt,
         provider=provider,
         model=model,
-        api_key=request.get("api_key"),
+        api_key=api_key,
         size=raw_size or "1024x1024",
         quality=params.get("quality", "standard"),
         style=params.get("style", "vivid"),

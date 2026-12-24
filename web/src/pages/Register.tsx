@@ -23,8 +23,8 @@ export default function Register() {
       newErrors.email = 'Email is required';
     }
 
-    if (password.length < 8) {
-      newErrors.password = 'Password must be at least 8 characters long';
+    if (password.length < 8 || !/\d/.test(password)) {
+      newErrors.password = 'Password must be at least 8 characters and contain a number';
     }
 
     if (password !== confirmPassword) {
@@ -107,7 +107,7 @@ export default function Register() {
                     setErrors(newErrors);
                   }
                 }}
-                placeholder="Enter your password (min. 8 characters)"
+                placeholder="Enter your password (min. 8 chars, 1 number)"
                 className="bg-white/5 border-white/10 text-white placeholder:text-white/50 rounded-3xl"
                 disabled={isLoading}
               />

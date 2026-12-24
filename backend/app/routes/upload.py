@@ -8,9 +8,10 @@ This is the single upload endpoint for all file types:
 - Other specialized file types with appropriate routing
 """
 
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, BackgroundTasks, Depends
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from typing import Optional, List, Dict, Any
+import asyncio
 import json
 import logging
 import os
@@ -76,30 +77,37 @@ def _max_bytes(upload_type: str) -> int:
     return UPLOAD_TYPES[upload_type]['max_size_mb'] * 1024 * 1024
 
 
-def _unique_dest(base: Path, filename: str) -> Path:
-    """`base`/filename, suffixed -1, -2… when taken. Traversal-safe.
+def _reserve_dest(base: Path, filename: str, unique: bool = True) -> tuple[Path, int]:
+    """Atomically reserve `base`/filename and return (path, open fd).
 
-    The client controls `filename`, so it is resolved through safe_path before it ever
-    reaches open() — otherwise "../.." writes outside the upload directory.
+    O_CREAT|O_EXCL closes the exists()-then-open() race: two concurrent same-name uploads
+    can no longer pick the same path and overwrite each other. With `unique`, a taken name
+    bumps to -1, -2…; otherwise FileExistsError propagates. `filename` is client-controlled,
+    so it goes through safe_path first.
     """
     dest = safe_path(base, filename)
     stem, ext = dest.stem, dest.suffix
     counter = 1
-    while dest.exists():
-        dest = safe_path(base, f"{stem}-{counter}{ext}")
-        counter += 1
-    return dest
+    while True:
+        try:
+            fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            return dest, fd
+        except FileExistsError:
+            if not unique:
+                raise
+            dest = safe_path(base, f"{stem}-{counter}{ext}")
+            counter += 1
 
 
-async def save_upload(file: UploadFile, dest: Path, max_bytes: int) -> int:
-    """Stream `file` to `dest`, aborting past `max_bytes`. Returns bytes written.
+async def save_upload(file: UploadFile, dest: Path, max_bytes: int, fd: int) -> int:
+    """Stream `file` into a reserved fd, aborting past `max_bytes`. Returns bytes written.
 
     Streams rather than `await file.read()` so a 10 GB body can't be buffered into RAM,
     and caps the stream itself because Content-Length is absent or wrong often enough
     not to be trusted. Any partial file is removed before raising.
     """
     written = 0
-    with open(dest, "wb") as out:
+    with os.fdopen(fd, "wb") as out:
         while chunk := await file.read(1 << 20):
             written += len(chunk)
             if written > max_bytes:
@@ -113,6 +121,38 @@ async def save_upload(file: UploadFile, dest: Path, max_bytes: int) -> int:
     return written
 
 
+# Strong references to in-flight upload jobs (asyncio drops unreferenced tasks).
+_bg_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_processing(file_path: str, final_filename: str, conversation_id: Optional[str], user_id: int) -> bool:
+    """Run OCR/extraction then RAG indexing per file, off the event loop and in parallel.
+
+    One task per file via to_thread so a slow OCR job doesn't serialize other uploads or
+    lag the response. RAG still runs after extraction because it reads the stored text.
+    """
+    if not file_processor:
+        return False
+
+    def _work():
+        try:
+            file_processor.process_file(file_path, conversation_id or "global", user_id)
+        except Exception as e:
+            logger.warning(f"Text extraction failed for {final_filename}: {e}")
+        try:
+            from app.core.config_manager import get_config
+            if get_config().rag.enabled:
+                from app.rag.processor import RAGProcessor
+                RAGProcessor().process_file(file_path, final_filename, conversation_id, user_id)
+        except Exception as e:
+            logger.warning(f"RAG indexing failed for {final_filename}: {e}")
+
+    task = asyncio.create_task(asyncio.to_thread(_work))
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
+    return True
+
+
 @router.post("/files")
 @with_error_handling(
     error_message="File upload failed",
@@ -120,7 +160,6 @@ async def save_upload(file: UploadFile, dest: Path, max_bytes: int) -> int:
     status_code=400
 )
 async def upload_files(
-    background_tasks: BackgroundTasks,
     files: List[UploadFile] = File(..., alias="files"),
     upload_type: str = Form("general"),
     conversation_id: Optional[str] = Form(None),
@@ -167,7 +206,7 @@ async def upload_files(
             )
             
         return await _handle_general_upload(
-            files, background_tasks, conversation_id, parsed_metadata, user_id
+            files, conversation_id, parsed_metadata, user_id
         )
     elif upload_type == "model":
         return await _handle_model_upload(files, parsed_metadata, user_id)
@@ -185,7 +224,6 @@ async def upload_files(
 # Helper functions for different upload types
 async def _handle_general_upload(
     files: List[UploadFile],
-    background_tasks: BackgroundTasks,
     conversation_id: Optional[str],
     metadata: Dict[str, Any],
     user_id: dict
@@ -208,15 +246,15 @@ async def _handle_general_upload(
             UPLOAD_TYPES['general']['allowed_extensions']
         )
         
-        # Generate unique filename (handle duplicates), guarding against traversal
+        # Reserve a unique filename atomically (handles duplicates + concurrent uploads), traversal-safe
         original_filename = file.filename
         file_extension = original_filename.split('.')[-1] if '.' in original_filename else 'bin'
-        file_path = _unique_dest(uploads_dir, original_filename)
+        file_path, fd = _reserve_dest(uploads_dir, original_filename)
         final_filename = file_path.name
 
         # Save file to disk
         file_size = await save_upload(
-            file, file_path, _max_bytes('general')
+            file, file_path, _max_bytes('general'), fd
         )
 
         # Determine generic file type for DB
@@ -246,36 +284,15 @@ async def _handle_general_upload(
         ))
 
         media_id = cursor.lastrowid
+        # Commit before scheduling so the worker's own DB connection sees this row.
+        db.commit()
 
-        # Trigger Background Processing (text extraction + RAG indexing)
-        if file_processor:
-            logger.info(f"Queueing text extraction for {final_filename}")
-            background_tasks.add_task(
-                file_processor.process_file,
-                str(file_path),
-                conversation_id or "global",
-                user_id["id"]
-            )
-            processing_queued = True
-
-            # Also queue RAG indexing if enabled
-            try:
-                from app.core.config_manager import get_config
-                if get_config().rag.enabled:
-                    from app.rag.processor import RAGProcessor
-                    processor = RAGProcessor()
-                    background_tasks.add_task(
-                        processor.process_file,
-                        str(file_path),
-                        final_filename,
-                        conversation_id,
-                        user_id["id"],
-                    )
-            except Exception:
-                pass  # RAG not configured — silently skip
-        else:
+        # Trigger background processing (OCR/extraction → RAG indexing), one parallel task per file
+        processing_queued = _schedule_processing(
+            str(file_path), final_filename, conversation_id, user_id["id"]
+        )
+        if not processing_queued:
             logger.warning(f"FileProcessor not initialized, skipping processing for {final_filename}")
-            processing_queued = False
 
         results.append({
             "success": True,
@@ -287,8 +304,6 @@ async def _handle_general_upload(
             "processing_queued": processing_queued,
             "upload_type": "general"
         })
-
-    db.commit()
     
     return {
         "success": True,
@@ -324,17 +339,20 @@ async def _handle_model_upload(
     upload_dir = get_models_dir()
     upload_dir.mkdir(exist_ok=True)
     
-    file_path = safe_path(upload_dir, file.filename)
-
-    # Check if file already exists
-    if file_path.exists():
+    try:
+        file_path, fd = _reserve_dest(upload_dir, file.filename, unique=False)
+    except FileExistsError:
         raise ValidationException(
             message=f"File {file.filename} already exists",
-            details={"filename": file.filename, "path": str(file_path)}
+            details={"filename": file.filename, "path": str(safe_path(upload_dir, file.filename))}
         )
 
     # Save uploaded file
-    await save_upload(file, file_path, _max_bytes('model'))
+    try:
+        await save_upload(file, file_path, _max_bytes('model'), fd)
+    except Exception:
+        file_path.unlink(missing_ok=True)
+        raise
     
     # Validate the GGUF file
     validation_result = validate_gguf_file(str(file_path))
@@ -372,11 +390,11 @@ async def _handle_image_generation_upload(
     """Handle image uploads for generation reference"""
     results = []
     
-    # Ensure upload directory exists using configuration manager
+    # Ensure upload directory exists — user-scoped so /generated can enforce ownership
     media_dir = get_media_dir()
-    uploads_dir = media_dir / "generated" / "reference"
+    uploads_dir = media_dir / "generated" / "reference" / str(user_id["id"])
     uploads_dir.mkdir(parents=True, exist_ok=True)
-    
+
     for file in files:
         # Validate file
         validate_required_field(file.filename, "filename")
@@ -384,14 +402,14 @@ async def _handle_image_generation_upload(
             file.filename,
             UPLOAD_TYPES['image_generation']['allowed_extensions']
         )
-        
-        # Generate unique filename, guarding against traversal
-        file_path = _unique_dest(uploads_dir, file.filename)
+
+        # Reserve a unique filename atomically, traversal-safe
+        file_path, fd = _reserve_dest(uploads_dir, file.filename)
         final_filename = file_path.name
 
         # Save file
         file_size = await save_upload(
-            file, file_path, _max_bytes('image_generation')
+            file, file_path, _max_bytes('image_generation'), fd
         )
 
         results.append({
@@ -399,7 +417,7 @@ async def _handle_image_generation_upload(
             "file_path": str(file_path),
             "file_size": file_size,
             "upload_type": "image_generation",
-            "url": f"/generated/reference/{final_filename}"
+            "url": f"/generated/reference/{user_id['id']}/{final_filename}"
         })
     
     return {
@@ -488,8 +506,12 @@ async def delete_uploaded_file(filename: str, user_id: dict = Depends(get_curren
     }
 
 @router.get("/health")
-async def health_check():
-    return {"status": "healthy", "ingestion_service": "ready" if ingestion_service else "not_initialized"}
+async def health_check(_: dict = Depends(get_current_user)):
+    return {"status": "healthy", "ingestion_service": "ready" if file_processor else "not_initialized"}
+
+
+# Uploaded HTML/SVG/JS must never render inline on the app origin (stored-XSS); force download.
+_ACTIVE_EXTENSIONS = {".html", ".htm", ".svg", ".js", ".mjs", ".json", ".xml", ".css"}
 
 
 @router.get("/media/{media_id}")
@@ -510,4 +532,7 @@ async def get_media(media_id: int, user_id: dict = Depends(get_current_user)):
     path = Path(row[0])
     if not path.is_file():
         raise NotFoundException(message="Media file missing on disk", details={"media_id": media_id})
-    return FileResponse(path)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if path.suffix.lower() in _ACTIVE_EXTENSIONS:
+        headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
+    return FileResponse(path, headers=headers)

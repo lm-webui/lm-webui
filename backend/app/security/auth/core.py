@@ -67,13 +67,16 @@ def create_access_token(user_id: int, role: str = "user", permissions: list = No
         "role": role,
         "permissions": permissions or [],
         "exp": expire,
+        "type": "access",
     }
     return jwt.encode(payload, SECRET_KEY, ALGORITHM)
 
 def create_refresh_token(user_id: int, role: str = "user", permissions: list = None,
-                         expires_delta: Optional[timedelta] = None) -> str:
+                         expires_delta: Optional[timedelta] = None,
+                         remember: bool = True) -> str:
     """Create refresh token with role and permissions.
     Default expiry: 7 days (configurable via APP_SECURITY_REFRESH_TOKEN_EXPIRE_DAYS).
+    `remember` is carried so rotation keeps persistent vs session cookies identical.
     """
     if expires_delta is None:
         _, days = _get_token_expiry()
@@ -85,17 +88,39 @@ def create_refresh_token(user_id: int, role: str = "user", permissions: list = N
         "permissions": permissions or [],
         "exp": expire,
         "type": "refresh",
+        "remember": bool(remember),
     }
     return jwt.encode(payload, SECRET_KEY, ALGORITHM)
 
-def verify_token(token: str) -> dict:
-    """Verify token and return payload with id, role, permissions."""
+def verify_token(token: str, expected_type: Optional[str] = None) -> dict:
+    """Verify token and return payload with id, role, permissions.
+
+    `expected_type`: "access" rejects refresh tokens (tokens minted before the
+    `type` claim existed have no type and are treated as access tokens);
+    "refresh" requires a refresh token.
+    """
     payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    token_type = payload.get("type")
+    if expected_type == "access" and token_type == "refresh":
+        raise ValueError("Not an access token")
+    if expected_type == "refresh" and token_type != "refresh":
+        raise ValueError("Not a refresh token")
     return {
         "id": int(payload["sub"]),
         "role": payload.get("role", "user"),
         "permissions": payload.get("permissions", []),
+        "remember": bool(payload.get("remember", True)),
     }
+
+
+def validate_password(password: str) -> None:
+    """Password policy for new/changed passwords: >= 8 chars with at least one digit.
+
+    Never applied at login — existing passwords keep working.
+    """
+    pw = password or ""
+    if len(pw) < 8 or not any(ch.isdigit() for ch in pw):
+        raise ValueError("Password must be at least 8 characters and contain at least one number")
 
 # Password functions
 def hash_password(password: str) -> str:

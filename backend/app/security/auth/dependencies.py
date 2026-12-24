@@ -53,7 +53,7 @@ def get_current_user(access_token: str = Cookie(None)):
         )
 
     try:
-        payload = verify_token(access_token)
+        payload = verify_token(access_token, expected_type="access")
         return {
             "id": payload["id"],
             "user_id": payload["id"],

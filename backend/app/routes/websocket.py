@@ -192,7 +192,7 @@ async def safe_send_json(websocket: WebSocket, data: Dict[str, Any]) -> bool:
 
 # Health check endpoint for monitoring
 @router.get("/health")
-async def websocket_health():
+async def websocket_health(_: dict = Depends(get_current_user)):
     """WebSocket service health check"""
     controller = get_orchestrator()
     

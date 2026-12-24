@@ -17,13 +17,7 @@ router = APIRouter(prefix="/api/system")
 @router.get("/health")
 async def health_check():
     """System health check"""
-    return {
-        "status": "healthy",
-        "timestamp": datetime.utcnow().isoformat(),
-        "version": "1.0.0",
-        "auth": "jwt",
-        "encryption": "fernet"
-    }
+    return {"status": "healthy"}
 
 @router.get("/info")
 async def system_info(_: dict = Depends(get_current_user)):

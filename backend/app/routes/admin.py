@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
 from app.database.sqlite.connection_pool import database_manager
-from app.security.auth.core import hash_password
+from app.security.auth.core import hash_password, validate_password
 from app.security.auth.dependencies import require_permission
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -54,8 +54,10 @@ async def list_users(_: dict = Depends(require_permission("users.manage"))):
 async def create_user(request: CreateUserRequest, _: dict = Depends(require_permission("users.manage"))):
     if request.role not in {"user", "admin"}:
         raise HTTPException(400, "Role must be user or admin")
-    if len(request.password) < 8:
-        raise HTTPException(400, "Password must be at least 8 characters")
+    try:
+        validate_password(request.password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
     with database_manager.transaction() as conn:
         existing = conn.execute("SELECT id FROM users WHERE email = ?", (request.email,)).fetchone()

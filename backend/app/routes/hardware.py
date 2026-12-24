@@ -1,15 +1,16 @@
 """
 Hardware Routes
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from app.hardware import detect_hardware
+from app.security.auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/hardware")
 
 
 @router.get("")
 @router.get("/info")
-async def hardware_info():
+async def hardware_info(_: dict = Depends(get_current_user)):
     """Get hardware info in the shape the frontend HardwareStatus expects."""
     hw = detect_hardware()
 

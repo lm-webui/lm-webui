@@ -4,10 +4,9 @@ try:
 except ImportError:
     pass
 
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
-from fastapi.staticfiles import StaticFiles
 import logging
 import re
 import time
@@ -35,6 +34,7 @@ import yaml
 from enum import Enum
 from pathlib import Path
 from app.middleware.context_middleware import attach_context_middleware
+from app.security.auth.dependencies import get_current_user
 from app.routes import auth, api_keys, chat, context, history, sessions, settings, system, download, hardware, upload, models_api, gguf, image_generation, websocket, runtimes, mlx, projects, admin, usage, orgs, api_tokens, artifacts, comfyui, agents
 from app.database import init_db
 import os
@@ -287,9 +287,66 @@ app.include_router(comfyui.router)
 
 # Serve generated images/documents/exports so chat + gallery <img> URLs
 # (e.g. /generated/images/<file>) resolve for both API and local diffusion pipelines.
-# Ensure the dir exists at import time — StaticFiles requires it, and in CI/tests no install created it yet.
+# Auth-scoped per user (admin bypass) instead of a public static mount.
 (MEDIA_DIR / "generated").mkdir(parents=True, exist_ok=True)
-app.mount("/generated", StaticFiles(directory=str(MEDIA_DIR / "generated")), name="generated")
+
+_ACTIVE_EXTENSIONS = {".html", ".htm", ".svg", ".js", ".mjs", ".json", ".xml", ".css"}
+
+
+def _serve_headers(path: Path) -> dict:
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if path.suffix.lower() in _ACTIVE_EXTENSIONS:
+        headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
+    return headers
+
+
+@app.get("/generated/{path:path}", include_in_schema=False)
+async def serve_generated(path: str, user: dict = Depends(get_current_user)):
+    from app.core.error_handlers import safe_path
+    base = (MEDIA_DIR / "generated").resolve()
+    try:
+        target = safe_path(base, path)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    rel = target.relative_to(base)
+    parts = rel.parts
+    is_admin = user.get("role") == "admin"
+    kind = parts[0] if parts else ""
+
+    if kind == "images":
+        if not is_admin:
+            from app.database import get_db
+            db = get_db()
+            try:
+                row = db.execute(
+                    "SELECT user_id FROM media_library WHERE filename = ? AND file_path LIKE ?",
+                    (target.name, "%generated/images%"),
+                ).fetchone()
+                allowed = bool(row and row[0] == user["id"])
+                if not allowed:
+                    # Older generated images not recorded in media_library: allow when referenced
+                    # by one of the caller's own messages.
+                    allowed = bool(db.execute(
+                        "SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+                        "WHERE c.user_id = ? AND m.metadata LIKE ? LIMIT 1",
+                        (user["id"], f"%/generated/images/{target.name}%"),
+                    ).fetchone())
+            finally:
+                db.close()
+            if not allowed:
+                raise HTTPException(status_code=404, detail="Not found")
+    elif kind == "reference":
+        # New layout: reference/<user_id>/<file>. Legacy flat reference/<file> stays
+        # login-required only (no owner was recorded when it was uploaded).
+        if len(parts) >= 3 and parts[1].isdigit() and not is_admin and int(parts[1]) != int(user["id"]):
+            raise HTTPException(status_code=404, detail="Not found")
+    elif not is_admin:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    return FileResponse(target, headers=_serve_headers(target))
 
 # Serve the active Vite build in the single production container. API routes
 # are registered first so /api/* is never shadowed by the SPA fallback.

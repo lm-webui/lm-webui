@@ -51,7 +51,8 @@ async def extract_context_from_request(request: Request) -> RequestContext:
     if token:
         try:
             payload = jwt.decode(token, get_secret_key(), algorithms=["HS256"])
-            if payload.get("sub") is not None:
+            # Refresh tokens must not resolve as a request identity.
+            if payload.get("type") != "refresh" and payload.get("sub") is not None:
                 context.user_id = int(payload.get("sub"))
         except JWTError:
             pass

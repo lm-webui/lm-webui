@@ -13,6 +13,7 @@ import { AGENT_META, AGENT_IDS, HealthBadge, type AgentInfo } from "./agentProvi
 import { AgentRail } from "./AgentRail";
 import AgentFiles from "./AgentFiles";
 import AgentTelemetry from "./AgentTelemetry";
+import { useAuth } from "@/contexts/AuthContext";
 import TerminalPane from "./TerminalPane";
 import { cn } from "@/lib/utils";
 import { copyText } from "@/lib/clipboard";
@@ -334,6 +335,7 @@ function ManageTab({ agent, active, onRefresh, onOpenSession }: {
   /** Bring a session's terminal to the front — how an install shows its output. */
   onOpenSession: (sid: string) => void;
 }) {
+  const { user } = useAuth();
   const [copied, setCopied] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installCmd, setInstallCmd] = useState("");
@@ -453,9 +455,11 @@ function ManageTab({ agent, active, onRefresh, onOpenSession }: {
         )}
       </div>
 
-      <div className="min-h-0 flex-1">
-        <AgentFiles agent={agent} />
-      </div>
+      {user?.role === "admin" && (
+        <div className="min-h-0 flex-1">
+          <AgentFiles agent={agent} />
+        </div>
+      )}
     </div>
   );
 }

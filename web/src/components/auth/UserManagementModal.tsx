@@ -39,8 +39,8 @@ export function UserManagementModal({ open, onOpenChange }: { open: boolean; onO
   }, [open]);
 
   const createUser = async () => {
-    if (!email.trim() || password.length < 8) {
-      toast.error("Enter an email and a password of at least 8 characters");
+    if (!email.trim() || password.length < 8 || !/\d/.test(password)) {
+      toast.error("Enter an email and a password of at least 8 characters with a number");
       return;
     }
     setLoading(true);

@@ -210,7 +210,7 @@ async def agent_usage(agent: str, current_user: dict = Depends(require_permissio
     }
 
 
-@router.get("/{agent}/files", dependencies=[Depends(require_permission("agents.use"))])
+@router.get("/{agent}/files", dependencies=[Depends(require_permission("agents.manage"))])
 async def get_agent_files(agent: str):
     if agent not in AGENTS:
         raise HTTPException(404, "Unknown agent")
@@ -288,6 +288,7 @@ async def chat_stream(agent: str, req: ChatRequest,
             live = InteractiveSession(s["cwd"], agent=agent,
                                       model=s.get("model") or "", system_prompt=s.get("system_prompt") or "",
                                       resume_id=s.get("claude_session_id") or "")
+            live.owner_id = int(current_user["id"])
             try:
                 await live.start()
                 _live_sessions[sid] = live
@@ -385,8 +386,15 @@ async def chat_stream(agent: str, req: ChatRequest,
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
+def _can_control_live(live, current_user: dict) -> bool:
+    """Relaxed owner check: deny only when an owner is recorded and caller is neither owner nor admin."""
+    owner = getattr(live, "owner_id", None)
+    return owner is None or owner == current_user["id"] or current_user.get("role") == "admin"
+
+
 @router.post("/{agent}/answer", dependencies=[Depends(require_permission("agents.use"))])
-async def answer_agent(agent: str, body: dict):
+async def answer_agent(agent: str, body: dict,
+                       current_user: dict = Depends(require_permission("agents.use"))):
     """Resolve a permission request from the live Claude stream.
 
     Keyed by session_id, not agent: with two sessions open on one agent the old per-agent map
@@ -396,16 +404,21 @@ async def answer_agent(agent: str, body: dict):
     prompt_id = body.get("prompt_id")
     if not live or not prompt_id:
         raise HTTPException(409, "No live agent permission request")
+    if not _can_control_live(live, current_user):
+        raise HTTPException(403, "This agent session belongs to another user")
     await live.answer(prompt_id, bool(body.get("approve")))
     return {"ok": True}
 
 
 @router.post("/{agent}/auto-approve", dependencies=[Depends(require_permission("agents.use"))])
-async def auto_approve_agent(agent: str, body: dict):
+async def auto_approve_agent(agent: str, body: dict,
+                             current_user: dict = Depends(require_permission("agents.use"))):
     """Allow subsequent permission requests for the given live session."""
     live = _live_sessions.get(body.get("session_id") or "")
     if not live:
         raise HTTPException(409, "No live agent session")
+    if not _can_control_live(live, current_user):
+        raise HTTPException(403, "This agent session belongs to another user")
     live.auto_approve()
     return {"ok": True}
 
@@ -421,7 +434,7 @@ async def agent_terminal(ws: WebSocket, agent: str, sid: str, access_token: str 
     """
     # Admin-only, same gate as the HTTP routes (WebSocket can't take a Depends).
     try:
-        payload = verify_token(access_token) if access_token else None
+        payload = verify_token(access_token, expected_type="access") if access_token else None
     except Exception:
         payload = None
     if not payload or not ({"agents.use", "agents.run"} & set(payload.get("permissions", []))):
