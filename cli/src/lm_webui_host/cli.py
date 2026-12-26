@@ -15,7 +15,11 @@ from urllib.parse import urlparse
 INSTALL = {
     "ollama": ["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"],
     "mlx": [sys.executable, "-m", "pip", "install", "mlx", "mlx-lm", "mlx-optiq"],
-    "gguf": [sys.executable, "-m", "pip", "install", "llama-cpp-python"],
+    # GGUF text + vision both run on llama-server; there is nothing to pip-install.
+    "gguf": ["sh", "-c", (
+        'command -v llama-server >/dev/null && { echo "llama-server: $(command -v llama-server)"; exit 0; }; '
+        'echo "llama-server not found. Install llama.cpp releases or set LLAMA_SERVER_BIN." >&2; exit 1'
+    )],
     "vllm": [sys.executable, "-m", "pip", "install", "vllm"],
     "comfyui": ["sh", "-c", (
         'test -d "$HOME/ComfyUI" || git clone https://github.com/comfyanonymous/ComfyUI "$HOME/ComfyUI"; '
@@ -38,7 +42,7 @@ def status() -> int:
         "docker": bool(shutil.which("docker")),
         "ollama": bool(shutil.which("ollama")),
         "mlx_python": _module_available("mlx"),
-        "llama_cpp_python": _module_available("llama_cpp"),
+        "llama_server": bool(shutil.which("llama-server")),
     }, indent=2))
     return 0
 

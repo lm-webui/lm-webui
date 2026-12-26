@@ -47,7 +47,7 @@ The model list can be stale if it was fetched before the change. Use the **refre
 
 - The **GGUF runtime** must be installed first — see the Runtime manager in the UI.
 - Check the engine config and loaded model under **Runtime** → GGUF.
-- If GPU acceleration is expected but not active, run the GPU install path (`POST /api/models/gguf/gpu-install`), which rebuilds `llama-cpp-python` with the detected GPU.
+- Text GGUF and Vision both run on the `llama-server` binary (GPU support comes with the binary). Make sure it is installed in `~/.lmwebui/bin/` or on `PATH`, or set `LLAMA_SERVER_BIN` to a specific build (e.g. for newer architectures such as `spark2_5` / Ternary Bonsai).
 - Very large models with a small context window (`n_ctx`) can fail to allocate — reduce context or offload more layers to GPU.
 
 ## API-key save returns 403

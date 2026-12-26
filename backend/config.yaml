@@ -54,4 +54,4 @@ gguf:
   jinja: true
   startup_timeout_s: 180
   extra_args: []
-  models: {}              # per-model overrides: {mmproj?, chat_template_file?, chat_template_kwargs?, extra_args?}
+  models: {}              # per-model ModelSpec overrides: {engine?, backend?, binary_path?, capabilities?, ctx_size?, n_gpu_layers?, flash_attn?, cache_type_k/v?, parallel?, jinja?, chat_template_file?, chat_template_kwargs?, mmproj?, extra_args?}

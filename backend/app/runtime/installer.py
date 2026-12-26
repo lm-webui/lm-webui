@@ -55,22 +55,22 @@ class RuntimeInstaller:
             return {"success": False, "error": str(e), "command": cmd}
 
     def install_gguf_gpu(self) -> Dict:
-        """Rebuild llama-cpp-python with GPU flags based on detected hardware."""
-        from app.hardware.detection import detect_gpu_cli
-        gpu = detect_gpu_cli()
-        if not gpu:
-            return {"success": False, "error": "No GPU detected on this system"}
-        # Find the venv python
-        import os
-        venv_python = os.path.expanduser("~/.lmwebui/.venv/bin/python")
-        if os.path.exists(venv_python):
-            cmd = f"CMAKE_ARGS='{gpu['flags']}' FORCE_CMAKE=1 {venv_python} -m pip install llama-cpp-python==0.3.35 --force-reinstall"
-        else:
-            cmd = f"CMAKE_ARGS='{gpu['flags']}' FORCE_CMAKE=1 pip install llama-cpp-python==0.3.35 --force-reinstall"
-        result = self._run(cmd, timeout=900)
-        if result["success"]:
-            result["message"] = f"llama-cpp-python rebuilt with {gpu['backend']} ({gpu['device']})"
-        return result
+        """Deprecated: text GGUF now runs on the llama-server binary, which ships GPU support.
+
+        Kept for API compatibility — reports whether a usable llama-server is resolvable
+        instead of rebuilding llama-cpp-python.
+        """
+        from app.providers.local.llama_server import resolve_server_bin
+        from app.core.error_handlers import ProviderError
+        try:
+            binary = resolve_server_bin()
+        except ProviderError as e:
+            return {"success": False, "error": str(e)}
+        return {
+            "success": True,
+            "message": f"llama-server already provides GPU acceleration ({binary}); no rebuild needed",
+            "binary_path": binary,
+        }
 
     def install(self, runtime_type: str) -> Dict:
         """Install a runtime on the host. Returns success/error."""

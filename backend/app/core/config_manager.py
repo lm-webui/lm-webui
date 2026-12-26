@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field, validator, ValidationError
 from enum import Enum
 import logging
 
+from app.providers.local.model_spec import ModelSpec
+
 logger = logging.getLogger(__name__)
 
 # Type variable for configuration sections
@@ -173,7 +175,7 @@ class GGUFConfig(BaseModel):
     jinja: bool = Field(default=True, description="Enable --jinja (use model's embedded chat template)")
     startup_timeout_s: int = Field(default=180, ge=10, description="Seconds to wait for llama-server /health")
     extra_args: list[str] = Field(default_factory=list, description="Extra llama-server CLI args appended to every launch")
-    models: dict = Field(default_factory=dict, description="Per-model overrides: {mmproj?, chat_template_file?, chat_template_kwargs?, extra_args?}")
+    models: Dict[str, ModelSpec] = Field(default_factory=dict, description="Per-model ModelSpec overrides keyed by model id")
 
 
 class ComfyUIConfig(BaseModel):

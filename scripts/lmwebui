@@ -132,20 +132,6 @@ for key, asset in data["assets"].items():
 PY
 }
 
-ensure_llama_python() {
-  local py="$LMWEBUI_HOME/.venv/bin/python" want="0.3.35" have=""
-  [ -x "$py" ] || return 1
-  have="$($py -c 'from importlib.metadata import version; print(version("llama-cpp-python"))' 2>/dev/null || true)"
-  [ "$have" = "$want" ] && { echo "   llama-cpp-python $have: available"; return 0; }
-  echo "   Installing llama-cpp-python==$want..."
-  if command -v uv >/dev/null 2>&1; then
-    uv pip install "llama-cpp-python==$want" --python "$py" --quiet
-  else
-    "$py" -m pip install "llama-cpp-python==$want" --quiet
-  fi
-  [ "$($py -c 'from importlib.metadata import version; print(version("llama-cpp-python"))' 2>/dev/null || true)" = "$want" ]
-}
-
 ensure_llama_server() {
   # llama-server is the multimodal (Vision) engine; ensure it's available.
   if [ -x "$LMWEBUI_HOME/bin/llama-server" ]; then
@@ -688,10 +674,6 @@ except Exception:
 
     # Runtime ensure — Vision (llama-server), GGUF binaries, MLX (Apple), service unit.
     echo "   Ensuring GGUF runtime (llama-server)..."
-    if ! ensure_llama_python; then
-      echo "❌ llama-cpp-python runtime repair failed."
-      _restart_on_fail 1
-    fi
     if ! ensure_llama_server; then
       echo "❌ Required llama.cpp runtime could not be installed."
       _restart_on_fail 1

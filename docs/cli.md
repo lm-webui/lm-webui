@@ -90,7 +90,7 @@ lm-webui-host runtime install mlx --dry-run
 | `mlx` | `mlx`, `mlx-lm`, `mlx-optiq` into the active Python | Apple Silicon hosts; LM-WebUI loads MLX models in-process |
 | `ollama` | Ollama via its install script | Hosting models through Ollama |
 | `vllm` | `vllm` into the active Python | Hosting models through vLLM |
-| `gguf` | `llama-cpp-python` into the active Python | GGUF/llama.cpp on the host |
+| `gguf` | verifies `llama-server` is available (install llama.cpp releases or set `LLAMA_SERVER_BIN`) | GGUF/llama.cpp on the host |
 | `comfyui` | clones ComfyUI to `~/ComfyUI` and installs its requirements | Image generation on the host |
 
 Ollama and vLLM can also be configured as API providers in Settings → API Providers without the

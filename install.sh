@@ -226,19 +226,6 @@ for key, asset in data["assets"].items():
 PY
 }
 
-install_llamacpp() {
-  log_info "Installing llama-cpp-python (CPU)..."
-  # CPU build — fast, works everywhere
-  if command -v uv &>/dev/null; then
-    uv pip install --python "$LMWEBUI_HOME/.venv/bin/python" 'llama-cpp-python==0.3.35' --quiet 2>/dev/null || \
-    uv pip install 'llama-cpp-python==0.3.35' --quiet 2>/dev/null || \
-    log_warning "llama-cpp-python install failed — GGUF inference unavailable"
-  else
-    source "$LMWEBUI_HOME/.venv/bin/activate"
-    pip install 'llama-cpp-python==0.3.35' --quiet 2>&1 || log_warning "llama-cpp-python install failed — GGUF inference unavailable"
-  fi
-}
-
 ensure_llama_server() {
   # llama-server is the multimodal engine (Vision); install it as part of the
   # GGUF runtime so Vision isn't left depending on an unmanaged binary.
@@ -322,8 +309,8 @@ check_gguf_runtime() {
     fi
   fi
   if [ "$missing" -eq 1 ]; then
-    log_warning "llama.cpp CLI binaries missing — GGUF inference still works via llama-cpp-python,"
-    log_warning "but Vision (VL) models require the llama-server binary. Install it from llama.cpp releases."
+    log_warning "llama.cpp binaries missing — GGUF text + Vision both run on llama-server."
+    log_warning "Install it from llama.cpp releases or set LLAMA_SERVER_BIN."
     return 1
   else
     log_success "llama.cpp runtime OK — vision ready."
@@ -571,7 +558,6 @@ main() {
   # creation too — there is no separate ensure_config step any more.
   setup_repository
   install_dependencies
-  install_llamacpp
   ensure_llama_server || { log_error "Required llama.cpp runtime could not be installed."; exit 1; }
   check_gguf_runtime || { log_error "llama.cpp runtime verification failed."; exit 1; }
   install_service

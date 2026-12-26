@@ -54,7 +54,7 @@ pyarrow>=15.0.0
 flashrank>=0.2.0
 dateparser>=1.2.0
 
-# NOTE: Hardware-specific dependencies (torch, torchvision, llama-cpp-python)
+# NOTE: Hardware-specific dependencies (torch, torchvision); GGUF runs on the llama-server binary
 # have been moved to their respective Dockerfiles to prevent conflicts
 # and ensure the correct hardware acceleration libraries are used.
 

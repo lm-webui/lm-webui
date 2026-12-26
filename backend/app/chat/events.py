@@ -12,7 +12,7 @@ import json
 @dataclass
 class ModelEvent:
     """Unified event model for all provider streaming"""
-    type: str  # "token", "tool_call", "tool_result", "error", "complete", "typing", "cancelled"
+    type: str  # "token", "thinking", "tool_call", "tool_result", "error", "complete", "typing", "cancelled"
     content: Optional[str] = None
     data: Optional[Dict[str, Any]] = None
     
@@ -38,6 +38,11 @@ class ModelEvent:
     def typing(cls) -> 'ModelEvent':
         """Create a typing indicator event"""
         return cls(type="typing")
+
+    @classmethod
+    def thinking(cls, content: str) -> 'ModelEvent':
+        """Create a reasoning/thinking delta event (not part of the final answer)."""
+        return cls(type="thinking", content=content)
     
     @classmethod
     def done(cls) -> 'ModelEvent':

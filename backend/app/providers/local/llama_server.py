@@ -152,6 +152,9 @@ def build_server_args(
     cache_type_v: str = "q8_0",
     parallel: int = 1,
     jinja: bool = True,
+    n_threads: int = 0,
+    use_mlock: bool = False,
+    use_mmap: bool = True,
     mmproj: Optional[str] = None,
     chat_template_file: Optional[str] = None,
     chat_template_kwargs: Optional[Any] = None,
@@ -188,6 +191,12 @@ def build_server_args(
     ]
     if jinja:
         args.append("--jinja")
+    if n_threads and int(n_threads) > 0:
+        args += ["--threads", str(int(n_threads))]
+    if use_mlock:
+        args.append("--mlock")
+    if not use_mmap:
+        args.append("--no-mmap")
     if mmproj:
         args += ["--mmproj", str(mmproj)]
     if chat_template_file:
@@ -205,10 +214,30 @@ def build_server_args(
     return args
 
 
-def build_chat_payload(request: GenerateRequest, stream: bool = False, n_ctx: Optional[int] = None) -> dict:
-    """OpenAI-compatible /v1/chat/completions payload. Pure; omits unset fields."""
+# Optional payload fields → capability required to forward them.
+_OPTIONAL_FIELD_CAPS = {
+    "tools": "tools",
+    "tool_choice": "tools",
+    "response_format": "tools",
+    "reasoning_effort": "thinking",
+    "chat_template_kwargs": "thinking",
+}
+
+
+def build_chat_payload(
+    request: GenerateRequest,
+    stream: bool = False,
+    n_ctx: Optional[int] = None,
+    capabilities: Optional[list[str]] = None,
+    model_name: Optional[str] = None,
+) -> dict:
+    """OpenAI-compatible /v1/chat/completions payload. Pure; omits unset fields.
+
+    ``capabilities`` gates optional OpenAI/llama-server fields so templates that reject
+    them (e.g. custom tool/grammar formats) never receive them. None = no gating.
+    """
     payload: dict[str, Any] = {
-        "model": request.model,
+        "model": model_name or request.model,
         "messages": normalize_messages(request.messages),
         "stream": bool(stream),
     }
@@ -233,11 +262,14 @@ def build_chat_payload(request: GenerateRequest, stream: bool = False, n_ctx: Op
         for key in ("top_k", "min_p", "repeat_penalty"):
             if meta.get(key) is not None:
                 payload[key] = meta[key]
-        # Optional OpenAI fields: only when explicitly provided/truthy.
-        for key in ("tools", "tool_choice", "response_format", "reasoning_effort", "chat_template_kwargs"):
+        # Optional OpenAI fields: only when explicitly provided/truthy and supported.
+        for key in _OPTIONAL_FIELD_CAPS:
             val = meta.get(key)
-            if val:
-                payload[key] = val
+            if not val:
+                continue
+            if capabilities is not None and _OPTIONAL_FIELD_CAPS[key] not in capabilities:
+                continue
+            payload[key] = val
     return payload
 
 
@@ -546,9 +578,11 @@ class LlamaServerManager:
                 err_text = (tail + "\n" + (err or "")).strip()
                 if attempt < attempts - 1 and re.search(r"couldn't bind|address already in use|failed to bind", err_text, re.IGNORECASE):
                     logger.warning("llama-server bind failed on port %s, retrying with a new port", port)
-                    last_error = ProviderError("gguf", classify_llama_error(err_text))
+                    last_error = ProviderError("gguf", classify_llama_error(err_text),
+                                               details={"stderr_tail": self.stderr_tail(20)})
                     continue
-                raise ProviderError("gguf", classify_llama_error(err_text))
+                raise ProviderError("gguf", classify_llama_error(err_text),
+                                    details={"stderr_tail": self.stderr_tail(20)})
             raise last_error or ProviderError("gguf", "Failed to start llama-server")
 
     async def _wait_ready(self, port: int, proc: Any, timeout_s: int, poll_interval: float) -> tuple[bool, str]:
@@ -679,7 +713,8 @@ class LlamaServerManager:
             raise ProviderError("gguf", classify_llama_error(self.stderr_tail(), str(e)))
         if resp.status_code != 200:
             raise ProviderError(
-                "gguf", "Generation failed: " + classify_llama_error(self.stderr_tail(), resp.text)
+                "gguf", "Generation failed: " + classify_llama_error(self.stderr_tail(), resp.text),
+                details={"stderr_tail": self.stderr_tail(20)},
             )
         try:
             return resp.json()
@@ -699,7 +734,8 @@ class LlamaServerManager:
                 if resp.status_code != 200:
                     body = (await resp.aread()).decode("utf-8", errors="replace")
                     raise ProviderError(
-                        "gguf", "Generation failed: " + classify_llama_error(self.stderr_tail(), body)
+                        "gguf", "Generation failed: " + classify_llama_error(self.stderr_tail(), body),
+                        details={"stderr_tail": self.stderr_tail(20)},
                     )
                 async for line in resp.aiter_lines():
                     yield line

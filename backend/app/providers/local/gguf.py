@@ -23,6 +23,7 @@ from .llama_server import (
     classify_llama_error,
     parse_sse_line,
 )
+from .model_spec import ModelSpec, SUPPORTED_ENGINES
 
 logger = logging.getLogger(__name__)
 
@@ -37,27 +38,6 @@ except Exception:
 def _get_models_base() -> str:
     from app.core.config_manager import get_models_dir
     return str(get_models_dir())
-
-
-def _resolve_model_path(name: str) -> Optional[str]:
-    """Resolve a model name (filename or bundle id) to an absolute main-GGUF path."""
-    models_dir = _get_models_base()
-    gguf_dir = os.path.join(models_dir, "gguf")
-    for base in [models_dir, gguf_dir]:
-        candidate = os.path.join(base, name)
-        if os.path.isfile(candidate):
-            return candidate
-        candidate_gguf = candidate + ".gguf" if not candidate.endswith(".gguf") else candidate
-        if os.path.isfile(candidate_gguf):
-            return candidate_gguf
-    try:
-        from app.services.gguf_manager import scan_bundles
-        for b in scan_bundles():
-            if name in (b["id"], b["name"], os.path.basename(b["main"])):
-                return b["main"]
-    except Exception:
-        pass
-    return None
 
 
 def _find_bundle_for_path(model_path: str) -> Optional[Dict[str, Any]]:
@@ -203,36 +183,86 @@ class GGUFProvider(BaseProvider):
     def _model_overrides(self, model_id: str) -> Dict[str, Any]:
         gguf_cfg = self._gguf_cfg()
         if gguf_cfg is not None and isinstance(getattr(gguf_cfg, "models", None), dict):
-            return gguf_cfg.models.get(model_id) or {}
+            entry = gguf_cfg.models.get(model_id)
+            if isinstance(entry, ModelSpec):
+                return entry.model_dump()
+            return entry or {}
         return {}
 
-    def _build_args_for(self, model_path: str, model_id: str):
+    def _effective_spec(self, model_path: str, model_id: str, request: Optional[GenerateRequest] = None) -> Dict[str, Any]:
+        """Resolve launch knobs: engine defaults < global config/env < ModelSpec < per-request metadata["gguf"]."""
         cfg = self.get_config()
         gguf_cfg = self._gguf_cfg()
-        overrides = self._model_overrides(model_id)
+        override = self._model_overrides(model_id)
+        spec = ModelSpec.model_validate(override) if override else ModelSpec()
+        if spec.engine not in SUPPORTED_ENGINES:
+            raise ProviderError(
+                "gguf",
+                f"Unsupported engine '{spec.engine}' for model {model_id} (available: {', '.join(sorted(SUPPORTED_ENGINES))})",
+            )
+        extra_global = list(getattr(gguf_cfg, "extra_args", []) or [])
+        eff: Dict[str, Any] = {
+            "engine": spec.engine,
+            "backend": spec.backend,
+            "binary_path": spec.binary_path,
+            "ctx_size": cfg["n_ctx"],
+            "n_gpu_layers": cfg["n_gpu_layers"],
+            "flash_attn": cfg["flash_attn"],
+            "cache_type_k": cfg["cache_type_k"],
+            "cache_type_v": cfg["cache_type_v"],
+            "parallel": cfg["parallel"],
+            "jinja": cfg["jinja"],
+            "n_threads": cfg["n_threads"],
+            "use_mlock": cfg["use_mlock"],
+            "use_mmap": cfg["use_mmap"],
+            "chat_template_file": spec.chat_template_file,
+            "chat_template_kwargs": spec.chat_template_kwargs,
+            "extra_args": extra_global + list(spec.extra_args),
+            "mmproj": spec.mmproj,
+            "capabilities": list(spec.capabilities),
+        }
+        for field in ("ctx_size", "n_gpu_layers", "flash_attn", "cache_type_k", "cache_type_v",
+                      "parallel", "jinja", "chat_template_file", "chat_template_kwargs"):
+            val = getattr(spec, field)
+            if val is not None:
+                eff[field] = val
+        if request is not None and isinstance(getattr(request, "metadata", None), dict):
+            req_over = request.metadata.get("gguf")
+            if isinstance(req_over, dict):
+                for key in ("ctx_size", "n_gpu_layers", "flash_attn", "cache_type_k", "cache_type_v",
+                            "parallel", "jinja", "n_threads", "use_mlock", "use_mmap",
+                            "chat_template_kwargs", "extra_args", "capabilities"):
+                    if req_over.get(key) is not None:
+                        eff[key] = req_over[key]
         bundle = _find_bundle_for_path(model_path) or {}
-        mmproj = overrides.get("mmproj") or bundle.get("mmproj")
-        extra = list(getattr(gguf_cfg, "extra_args", []) or []) + list(overrides.get("extra_args") or [])
+        eff["mmproj"] = eff["mmproj"] or bundle.get("mmproj")
+        if bundle.get("mmproj") and "vision" not in eff["capabilities"]:
+            eff["capabilities"].append("vision")
+        return eff
 
+    def _build_args_for(self, model_path: str, eff: Dict[str, Any]):
         def make_args(port: int) -> list[str]:
             return build_server_args(
                 model_path,
-                n_ctx=cfg["n_ctx"],
-                n_gpu_layers=cfg["n_gpu_layers"],
-                flash_attn=cfg["flash_attn"],
-                cache_type_k=cfg["cache_type_k"],
-                cache_type_v=cfg["cache_type_v"],
-                parallel=cfg["parallel"],
-                jinja=cfg["jinja"],
-                mmproj=mmproj,
-                chat_template_file=overrides.get("chat_template_file"),
-                chat_template_kwargs=overrides.get("chat_template_kwargs"),
-                extra_args=extra,
+                n_ctx=eff["ctx_size"],
+                n_gpu_layers=eff["n_gpu_layers"],
+                flash_attn=eff["flash_attn"],
+                cache_type_k=eff["cache_type_k"],
+                cache_type_v=eff["cache_type_v"],
+                parallel=eff["parallel"],
+                jinja=eff["jinja"],
+                n_threads=eff["n_threads"],
+                use_mlock=eff["use_mlock"],
+                use_mmap=eff["use_mmap"],
+                mmproj=eff["mmproj"],
+                chat_template_file=eff["chat_template_file"],
+                chat_template_kwargs=eff["chat_template_kwargs"],
+                extra_args=eff["extra_args"],
                 port=port,
             )
         return make_args
 
-    async def _ensure_loaded(self, model_meta: ModelMetadata) -> None:
+    async def _ensure_loaded(self, model_meta: ModelMetadata, eff: Dict[str, Any]) -> None:
         """Start (or reuse) llama-server for the model. Lock held only around ensure."""
         try:
             from app.services.gguf_manager import validate_gguf_file
@@ -246,18 +276,17 @@ class GGUFProvider(BaseProvider):
 
         gguf_cfg = self._gguf_cfg()
         server_bin = getattr(gguf_cfg, "server_bin", "") or ""
-        binary_path = self._model_overrides(model_meta.id).get("binary_path") or ""
         try:
             requested_port = int(os.environ.get("GGUF_SERVER_PORT", "0") or 0)
         except ValueError:
             requested_port = 0
         startup_timeout = self._resolve_param("GGUF_STARTUP_TIMEOUT", getattr(gguf_cfg, "startup_timeout_s", 180), int)
-        make_args = self._build_args_for(model_meta.path, model_meta.id)
+        make_args = self._build_args_for(model_meta.path, eff)
         await self._manager.ensure(
             model_meta.path,
             make_args,
             server_bin=server_bin,
-            binary_path=binary_path,
+            binary_path=eff.get("binary_path") or "",
             requested_port=requested_port,
             startup_timeout_s=startup_timeout,
         )
@@ -278,8 +307,12 @@ class GGUFProvider(BaseProvider):
             if not model_meta or not model_meta.path:
                 raise ModelNotFoundError("gguf", f"Model {request.model} not found")
             try:
-                await self._ensure_loaded(model_meta)
-                payload = build_chat_payload(request, stream=False, n_ctx=self.get_config()["n_ctx"])
+                eff = self._effective_spec(model_meta.path, model_meta.id, request)
+                await self._ensure_loaded(model_meta, eff)
+                payload = build_chat_payload(
+                    request, stream=False, n_ctx=eff["ctx_size"],
+                    capabilities=eff["capabilities"], model_name=os.path.basename(model_meta.path),
+                )
                 output = await self._manager.post_json(payload)
                 choice = (output.get("choices") or [{}])[0]
                 content = (choice.get("message") or {}).get("content") or ""
@@ -304,9 +337,13 @@ class GGUFProvider(BaseProvider):
                 return
             stream_gen = None
             try:
-                await self._ensure_loaded(model_meta)
+                eff = self._effective_spec(model_meta.path, model_meta.id, request)
+                await self._ensure_loaded(model_meta, eff)
                 yield ModelEvent.typing()
-                payload = build_chat_payload(request, stream=True, n_ctx=self.get_config()["n_ctx"])
+                payload = build_chat_payload(
+                    request, stream=True, n_ctx=eff["ctx_size"],
+                    capabilities=eff["capabilities"], model_name=os.path.basename(model_meta.path),
+                )
                 stream_gen = self._manager.stream_sse(payload)
                 async for line in stream_gen:
                     chunk = parse_sse_line(line)
@@ -321,6 +358,9 @@ class GGUFProvider(BaseProvider):
                     if not choices:
                         continue
                     delta = choices[0].get("delta") or {}
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                    if reasoning:
+                        yield ModelEvent.thinking(reasoning)
                     content = delta.get("content")
                     if content:
                         yield ModelEvent.token(content)

@@ -489,10 +489,10 @@ async def get_gguf_gpu(_: dict = Depends(require_permission("models.read"))):
 
 @router.post("/gguf/gpu-install")
 async def install_gguf_gpu(_: dict = Depends(require_permission("models.install"))):
-    """Rebuild llama-cpp-python with detected GPU flags.
+    """Deprecated: text GGUF runs on the llama-server binary (GPU support ships with it).
 
-    Deprecated: text GGUF now runs via the managed llama-server binary (GPU support comes
-    with the binary). Kept so existing UI/clients don't break.
+    Reports whether a usable llama-server is resolvable instead of rebuilding
+    llama-cpp-python. Kept so existing UI/clients don't break.
     """
     from app.runtime.installer import get_runtime_installer
     return get_runtime_installer().install_gguf_gpu()

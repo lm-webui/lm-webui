@@ -243,7 +243,7 @@ class HardwareDetector:
         return "cpu"
 
     def get_llamacpp_settings(self) -> Dict[str, Any]:
-        """Get optimal settings for llama-cpp-python"""
+        """Get optimal default settings for llama-server"""
         if not self._detected_hardware: self.detect_hardware()
         backend = self._detected_hardware["backend"]
         

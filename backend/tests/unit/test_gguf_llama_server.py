@@ -511,6 +511,123 @@ def test_gguf_config_request_accepts_parallel_and_jinja():
     assert payload == {"parallel": 2, "jinja": False}
 
 
+def test_args_threads_mlock_mmap_flags():
+    args = build_server_args("/m.gguf", n_threads=8, use_mlock=True, use_mmap=False)
+    assert args[args.index("--threads") + 1] == "8"
+    assert "--mlock" in args and "--no-mmap" in args
+    default = build_server_args("/m.gguf")
+    assert "--threads" not in default and "--mlock" not in default and "--no-mmap" not in default
+
+
+def test_payload_capability_gating_and_model_alias():
+    meta = {"tools": [{"type": "function"}], "tool_choice": "auto",
+            "response_format": {"type": "json_object"}, "reasoning_effort": "low",
+            "chat_template_kwargs": {"enable_thinking": False}}
+    req = GenerateRequest(model="bundle", messages=[{"role": "user", "content": "hi"}], metadata=meta)
+    # chat-only: all gated fields dropped
+    p0 = build_chat_payload(req, capabilities=["chat"])
+    assert not any(k in p0 for k in meta)
+    # tools: tools/tool_choice/response_format kept, thinking fields dropped
+    p1 = build_chat_payload(req, capabilities=["chat", "tools"])
+    assert "tools" in p1 and "tool_choice" in p1 and "response_format" in p1
+    assert "reasoning_effort" not in p1 and "chat_template_kwargs" not in p1
+    # thinking: thinking fields kept too
+    p2 = build_chat_payload(req, capabilities=["chat", "tools", "thinking"])
+    assert "reasoning_effort" in p2 and "chat_template_kwargs" in p2
+    # no capabilities arg = no gating (back-compat)
+    p3 = build_chat_payload(req)
+    assert "tools" in p3 and "reasoning_effort" in p3
+    # model alias override
+    p4 = build_chat_payload(req, model_name="/models/gguf/x/model.gguf")
+    assert p4["model"] == "/models/gguf/x/model.gguf"
+
+
+def test_model_spec_legacy_and_precedence():
+    import types
+    from app.providers.local.gguf import GGUFProvider
+    from app.providers.local.model_spec import ModelSpec
+    from app.core.error_handlers import ProviderError
+
+    # legacy dict shape loads with defaults
+    spec = ModelSpec.model_validate({"mmproj": "/x/mmproj.gguf", "chat_template_file": "/t.j", "extra_args": ["--foo"]})
+    assert spec.engine == "llamacpp" and spec.capabilities == ["chat", "tools"]
+    assert spec.ctx_size is None and spec.mmproj == "/x/mmproj.gguf"
+
+    prov = GGUFProvider()
+    base_cfg = prov.get_config()
+    prov.get_config = lambda: base_cfg  # type: ignore[method-assign]
+    gguf_cfg = types.SimpleNamespace(
+        models={"m": {"ctx_size": 4096, "capabilities": ["chat"]}},
+        extra_args=["--global-extra"], server_bin="", startup_timeout_s=180,
+    )
+    prov._gguf_cfg = lambda: gguf_cfg  # type: ignore[method-assign]
+
+    eff = prov._effective_spec("/models/x.gguf", "m", None)
+    assert eff["ctx_size"] == 4096 and eff["capabilities"] == ["chat"]
+    assert eff["parallel"] == base_cfg["parallel"] and "--global-extra" in eff["extra_args"]
+
+    req = GenerateRequest(model="m", messages=[{"role": "user", "content": "hi"}],
+                          metadata={"gguf": {"ctx_size": 1024, "capabilities": ["chat", "tools"]}})
+    eff2 = prov._effective_spec("/models/x.gguf", "m", req)
+    assert eff2["ctx_size"] == 1024 and eff2["capabilities"] == ["chat", "tools"]
+
+    # engine defaults < global config/env (spec unset fields inherit)
+    gguf_cfg.models = {"m": {"mmproj": "/x/mmproj.gguf"}}
+    eff3 = prov._effective_spec("/models/x.gguf", "m", None)
+    assert eff3["ctx_size"] == base_cfg["n_ctx"] and eff3["mmproj"] == "/x/mmproj.gguf"
+
+    # unsupported engine rejected clearly
+    gguf_cfg.models = {"m": {"engine": "vllm"}}
+    try:
+        prov._effective_spec("/models/x.gguf", "m", None)
+        assert False, "expected ProviderError"
+    except ProviderError as e:
+        assert "vllm" in str(e) and "llamacpp" in str(e)
+
+
+def test_provider_stream_yields_thinking_and_tokens():
+    from app.providers.local.gguf import GGUFProvider
+    from app.providers.schemas import ModelMetadata
+
+    class _FakeMgr:
+        def __init__(self):
+            self.payload = None
+
+        async def stream_sse(self, payload):
+            self.payload = payload
+            yield "data: " + json.dumps({"choices": [{"delta": {"reasoning_content": "let me think"}}]})
+            yield "data: " + json.dumps({"choices": [{"delta": {"content": "hello"}}]})
+            yield "data: [DONE]"
+
+        def stderr_tail(self, n=40):
+            return ""
+
+    async def scenario():
+        prov = GGUFProvider()
+        mgr = _FakeMgr()
+        prov._manager = mgr
+        prov._resolve_meta = lambda mid: _async(ModelMetadata(id=mid, name=mid, provider="gguf", path="/m/x.gguf", type="chat"))  # type: ignore[method-assign]
+        prov._ensure_loaded = lambda meta, eff: _async(None)  # type: ignore[method-assign]
+        prov._effective_spec = lambda path, mid, req=None: {  # type: ignore[method-assign]
+            "ctx_size": 8192, "capabilities": ["chat"], "mmproj": None,
+        }
+        req = GenerateRequest(model="x", messages=[{"role": "user", "content": "hi"}],
+                              metadata={"gguf": {"n_gpu_layers": 0}})
+        events = [ev async for ev in prov.stream(req)]
+        types_ = [(ev.type, ev.content) for ev in events]
+        assert ("thinking", "let me think") in types_, types_
+        assert ("token", "hello") in types_, types_
+        assert types_[-1][0] == "complete"
+        assert mgr.payload["model"] == "x.gguf"
+        assert mgr.payload["messages"][0]["role"] == "user"
+
+    _run(scenario())
+
+
+async def _async(value):
+    return value
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

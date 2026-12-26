@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 class RuntimeType(str, Enum):
     """Runtime types managed by LM-WebUI Runtime Manager."""
-    GGUF = "gguf"  # llama-cpp-python (in-container)
+    GGUF = "gguf"  # llama-server binary (managed subprocess)
     MLX = "mlx"    # Apple Silicon only (external server on host)
     COMFYUI = "comfyui"  # Image generation (external server on host)
 
@@ -35,15 +35,15 @@ class RuntimeDetector:
     Detects managed runtimes.
 
     Detection methods:
-    - Python packages (llama-cpp-python in-container)
+    - CLI binary (llama-server subprocess)
     - External server probing (MLX, ComfyUI on host.docker.internal)
     """
 
     # Runtime detection configurations — only managed runtimes
     RUNTIME_CONFIGS = {
         RuntimeType.GGUF: {
-            "type": "python_package",
-            "packages": ["llama_cpp"],
+            "type": "command",
+            "command": "llama-server",
             "models_dir": "models",
             "managed": True,
         },
@@ -77,7 +77,7 @@ class RuntimeDetector:
         # In-container detection (GGUF)
         for runtime_type in RuntimeType:
             config = self.RUNTIME_CONFIGS.get(runtime_type)
-            if config and config.get("type") == "python_package":
+            if config and config.get("type") in ("python_package", "command"):
                 info = self.detect(runtime_type)
                 results[runtime_type.value] = info
 
@@ -104,7 +104,7 @@ class RuntimeDetector:
         # In-container detection (GGUF) — synchronous
         for runtime_type in RuntimeType:
             config = self.RUNTIME_CONFIGS.get(runtime_type)
-            if config and config.get("type") == "python_package":
+            if config and config.get("type") in ("python_package", "command"):
                 results[runtime_type.value] = self.detect(runtime_type)
 
         # External server detection (MLX, ComfyUI) — awaited, not run_until_complete
@@ -143,8 +143,33 @@ class RuntimeDetector:
 
         if detection_method == "python_package":
             self._detect_package(config, result)
+        elif detection_method == "command":
+            self._detect_command(config, result)
 
         return result
+
+    def _detect_command(self, config: Dict, result: Dict) -> None:
+        """Detect a runtime installed as a CLI binary (GGUF -> llama-server)."""
+        from app.providers.local.llama_server import resolve_server_bin
+        try:
+            path = resolve_server_bin()
+            result["installed"] = True
+            result["status"] = "available"
+            result["binary_path"] = path
+        except Exception:
+            return
+        self._count_gguf_models(config, result)
+
+    def _count_gguf_models(self, config: Dict, result: Dict) -> None:
+        if result["installed"] and config.get("models_dir"):
+            from app.core.config_manager import get_models_dir
+            models_dir = str(get_models_dir() / "gguf")
+            if os.path.exists(models_dir):
+                gguf_files = [
+                    f for f in os.listdir(models_dir)
+                    if f.endswith(".gguf") and os.path.isfile(os.path.join(models_dir, f))
+                ]
+                result["models_count"] = len(gguf_files)
 
     def _detect_package(self, config: Dict, result: Dict) -> None:
         """Detect Python package runtime (GGUF in-container)."""
@@ -168,15 +193,7 @@ class RuntimeDetector:
                 continue
 
         # Count GGUF models in models directory
-        if result["installed"] and config.get("models_dir"):
-            from app.core.config_manager import get_models_dir
-            models_dir = str(get_models_dir() / "gguf")
-            if os.path.exists(models_dir):
-                gguf_files = [
-                    f for f in os.listdir(models_dir)
-                    if f.endswith(".gguf") and os.path.isfile(os.path.join(models_dir, f))
-                ]
-                result["models_count"] = len(gguf_files)
+        self._count_gguf_models(config, result)
 
     async def detect_external_all(self) -> Dict[str, Dict]:
         """
