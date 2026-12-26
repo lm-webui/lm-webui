@@ -118,10 +118,10 @@ class VisionRuntime:
                 self.last_error = f"no vision bundle found for model {self.model!r}"
                 logger.warning(self.last_error)
                 return False
-            # Same binary resolution + child env as the text GGUF provider (LLAMA_SERVER_BIN,
-            # gguf.server_bin, $LMWEBUI_HOME/bin, macOS-14 CoreGraphics preload).
+            # Same binary resolution + child env + argv builder as the text GGUF provider
+            # (LLAMA_SERVER_BIN, gguf.server_bin, $LMWEBUI_HOME/bin, macOS-14 CoreGraphics preload).
             from app.core.config_manager import get_config
-            from app.providers.local.llama_server import resolve_server_bin, server_env
+            from app.providers.local.llama_server import build_server_args, resolve_server_bin, server_env
             try:
                 server_bin = resolve_server_bin(configured=get_config().gguf.server_bin)
             except Exception as e:
@@ -136,20 +136,19 @@ class VisionRuntime:
             except Exception:
                 self._stderr = subprocess.DEVNULL
             logger.info("Launching llama-server for %s (mmproj: %s)", bundle["main"].name, bundle["mmproj"].name)
+            args = build_server_args(
+                str(bundle["main"]),
+                mmproj=str(bundle["mmproj"]),
+                host="127.0.0.1",
+                port=self._port,
+                n_ctx=t["ctx_size"],
+                n_gpu_layers=t["ngl"],
+                flash_attn=t["flash_attn"],
+                cache_type_k=t["cache_k"],
+                cache_type_v=t["cache_v"],
+            )
             self._process = subprocess.Popen(
-                [
-                    server_bin,
-                    "--model", str(bundle["main"]),
-                    "--mmproj", str(bundle["mmproj"]),
-                    "--host", "127.0.0.1",
-                    "--port", str(self._port),
-                    "--ctx-size", str(t["ctx_size"]),
-                    # --gpu-layers (not --ngl): llama-server v10330 rejects the --ngl alias.
-                    "--gpu-layers", t["ngl"],
-                    "--flash-attn", t["flash_attn"],
-                    "--cache-type-k", t["cache_k"],
-                    "--cache-type-v", t["cache_v"],
-                ],
+                [server_bin, *args],
                 stdout=subprocess.DEVNULL,
                 stderr=self._stderr,
                 env=server_env(),

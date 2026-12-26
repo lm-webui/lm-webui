@@ -73,11 +73,13 @@ def _user_vision_model(user_id: int) -> str:
 
 def _health(model: str) -> bool:
     """Capability health: runtime (llama-server) + model bundle + mmproj."""
-    import shutil
-    if shutil.which("llama-server") is None:
-        return False
     try:
+        from app.core.config_manager import get_config
+        from app.providers.local.llama_server import resolve_server_bin
         from app.runtime.vision_runtime import vision_runtime
+        # Same binary resolution as vision_runtime.start() — LLAMA_SERVER_BIN, gguf.server_bin,
+        # $LMWEBUI_HOME/bin, PATH — not just shutil.which.
+        resolve_server_bin(configured=get_config().gguf.server_bin)
         vision_runtime.model = model
         bundle = vision_runtime.resolve_bundle()
         return bool(bundle and bundle.get("mmproj"))
@@ -221,11 +223,15 @@ async def execute(ctx: CapabilityContext) -> VisionResult:
         vc = _vc().vision
         # The user's default vision model (Settings → Inference) wins; fall back to the global config.
         ctx.vision_model = _user_vision_model(ctx.user_id) or getattr(vc, "model", "") or ctx.model_id
-        if getattr(vc, "provider", ""):
+        # Only OpenAI-compatible providers actually attach request.images (openai_compat.py);
+        # GGUF/MLX would silently drop them — fall through to the local vision runtime instead.
+        from app.providers.remote.openai_compat import OpenAICompatProvider
+        prov = ProviderFactory.get_provider(vc.provider) if getattr(vc, "provider", "") else None
+        if isinstance(prov, OpenAICompatProvider):
             ctx.vision_provider_id = vc.provider
-            ctx.vision_provider = ProviderFactory.get_provider(ctx.vision_provider_id)
-            ctx.vision_ready = ctx.vision_provider is not None
-            return VisionResult(images=images, provider=ctx.vision_provider, ready=ctx.vision_ready)
+            ctx.vision_provider = prov
+            ctx.vision_ready = True
+            return VisionResult(images=images, provider=prov, ready=True)
 
         # Rec 3: don't spin up llama-server for a text-only FOLLOW-UP that merely inherited a
         # previously-attached image (backfilled refs). A current message's own image always runs

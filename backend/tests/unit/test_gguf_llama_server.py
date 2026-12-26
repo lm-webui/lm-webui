@@ -799,6 +799,18 @@ def test_server_env_preloads_coregraphics_on_macos():
             os.environ["DYLD_INSERT_LIBRARIES"] = old_dyld
 
 
+def test_vision_runtime_uses_shared_server_args():
+    from app.providers.local.llama_server import build_server_args
+    args = build_server_args(
+        "/m/main.gguf", mmproj="/m/mmproj.gguf", host="127.0.0.1", port=8081,
+        n_ctx=8192, n_gpu_layers="99", flash_attn="off", cache_type_k="q8_0", cache_type_v="q8_0",
+    )
+    assert "--mmproj" in args and "/m/mmproj.gguf" in args
+    assert "--jinja" in args  # vision server now shares the text server's Jinja chat template path
+    assert args[args.index("--port") + 1] == "8081"
+    assert args[args.index("--flash-attn") + 1] == "on"  # q8_0 KV forces Flash Attention
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:
