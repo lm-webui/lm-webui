@@ -104,7 +104,7 @@ def _format_chunks(top_chunks: list[dict]) -> list[str]:
 
 
 def _retrieve(user_message: str, user_id: int, conversation_id: str | None) -> list[str]:
-    """Legacy granite-embedding-only RAG path: raw pool -> its own rerank -> formatted chunks.
+    """Text-only RAG path (granite embedding): raw pool -> rerank -> formatted chunks.
 
     Returns un-numbered ``source\\ntext`` chunks; the prompt builder numbers them.
     """

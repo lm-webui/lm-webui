@@ -67,8 +67,7 @@ class FileProcessor:
         if suffix == '.xls':
             return self._extract_xls(path)
 
-        # Audio — no text extraction here; ASR transcription happens in the
-        # multimodal ingestion path (Architecture B).
+        # Audio — no text extraction here; ASR transcription happens in RAG multimodal ingestion.
         if suffix in ('.mp3', '.wav', '.m4a', '.flac', '.ogg', '.aac'):
             return "[Audio — transcribed via ASR in multimodal ingestion]"
 
@@ -184,8 +183,8 @@ class FileProcessor:
             out = engine(pil_image)
             if out is None:
                 return ""
-            # RapidOCR v3 → object with `.txts`; v2 → `([[box, text, score], ...], elapse)`
-            # (or a bare result list). Handle both so OCR never silently returns "".
+            # RapidOCR v3 returns an object with `.txts`; older releases return a tuple/list
+            # of `[box, text, score]` rows.
             texts = getattr(out, "txts", None)
             if texts is None and isinstance(out, (tuple, list)):
                 items = out

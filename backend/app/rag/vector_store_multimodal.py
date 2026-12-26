@@ -1,5 +1,5 @@
 """
-Multimodal vector store (Architecture B).
+Multimodal vector store.
 
 Per-modality LanceDB tables (one per user), all in the shared SigLIP 768-dim space so
 a SigLIP text query can be cosine-matched against both text and image rows:
@@ -9,8 +9,7 @@ a SigLIP text query can be cosine-matched against both text and image rows:
 
 Kept as separate tables (not one typed table) because LanceDB has fixed-dim Vector
 columns and append-only tables — per-modality tables let you upgrade one encoder
-without re-embedding the others. Retrieval RRF-fuses across tables (see
-`capabilities/retrieve_multimodal.py`, Phase 3).
+without re-embedding the others.
 """
 import os
 import logging
@@ -206,7 +205,13 @@ def search_vision(
         table = _get_table("vision", user_id, VisionRow)
     except Exception:
         return []
-    return _search(table, query_vector, top_k, filters, fts=False)
+    rows = _search(table, query_vector, top_k, filters, fts=False)[:top_k]
+    # Vector rows carry cosine distance, not RRF _score — map so downstream ranking/UI has a score.
+    for r in rows:
+        dist = r.get("_distance")
+        if dist is not None and "_score" not in r:
+            r["_score"] = 1.0 - float(dist)
+    return rows
 
 
 def _search(table: Any, query, top_k: int, filters: dict | None, fts: bool) -> list[dict]:
@@ -220,10 +225,19 @@ def _search(table: Any, query, top_k: int, filters: dict | None, fts: bool) -> l
 
 
 def _build_where(filters: dict[str, Any]) -> str:
-    clauses = []
+    """Convert a filter dict to a LanceDB ``.where()`` expression string.
+
+    Same semantics as `vector_store._build_where`: scalar, list (IN), and range dicts.
+    """
+    clauses: list[str] = []
     for field, value in filters.items():
-        if isinstance(value, list):
-            clauses.append(f"{field} IN ({', '.join(str(v) for v in value)})")
+        if isinstance(value, dict):
+            for op, val in value.items():
+                sql_op = {"gte": ">=", "gt": ">", "lte": "<=", "lt": "<"}.get(op, "=")
+                clauses.append(f"{field} {sql_op} '{val}'")
+        elif isinstance(value, list):
+            formatted = ", ".join(str(v) for v in value)
+            clauses.append(f"{field} IN ({formatted})")
         elif isinstance(value, str):
             clauses.append(f"{field} = '{value}'")
         else:

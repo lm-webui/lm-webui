@@ -1,4 +1,4 @@
-"""retrieve_multimodal capability — Architecture B latent retrieval.
+"""retrieve_multimodal capability — latent retrieval across granite + SigLIP.
 
 Combines three retrieval streams into one `MultimodalResult`:
   1. granite-embedding deep-text search (`chunks_*`) — long-context text RAG.
@@ -49,14 +49,32 @@ async def execute(ctx: CapabilityContext) -> MultimodalResult:
     return MultimodalResult(text_chunks=text_chunks, image_refs=sig["image_refs"])
 
 
+def _scope_filters(conversation_id: str | None) -> dict | None:
+    """Conversation filter matching granite `retrieve._retrieve_raw`: only when scope=conversation."""
+    if not conversation_id:
+        return None
+    try:
+        from app.core.config_manager import get_config
+        if getattr(get_config().rag, "scope", "user") != "conversation":
+            return None
+    except Exception:
+        return None
+    return {"conversation_id": conversation_id}
+
+
 def _siglip_retrieve(query: str, user_id: int, conversation_id: str | None) -> dict:
     """SigLIP short-text + vision retrieval. Runs in a worker thread."""
     try:
         from app.rag.embedder_multimodal import embed_text_multimodal
+        from app.rag import embedder_multimodal as em
         from app.rag import vector_store_multimodal as vs
 
+        # Skip SigLIP until its model files are cached so a query never waits on the download.
+        if not em.model_cached():
+            return {"short_texts": [], "image_refs": []}
+
         qvec = embed_text_multimodal([query])[0]
-        filters = {"conversation_id": conversation_id} if conversation_id else None
+        filters = _scope_filters(conversation_id)
 
         # Cross-modal vision search — a SigLIP text query finds matching images.
         vision_rows = vs.search_vision(qvec, user_id, top_k=5, filters=filters)

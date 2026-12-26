@@ -162,6 +162,19 @@ def collect_image_data_uris(file_references: list) -> list:
         db.close()
 
 
+def _compat_provider(vc):
+    """Configured vision provider only if it's OpenAI-compatible (actually attaches images)."""
+    if not getattr(vc, "provider", ""):
+        return None
+    try:
+        from app.providers.factory import ProviderFactory
+        from app.providers.remote.openai_compat import OpenAICompatProvider
+        prov = ProviderFactory.get_provider(vc.provider)
+        return prov if isinstance(prov, OpenAICompatProvider) else None
+    except Exception:
+        return None
+
+
 async def describe_data_uris(uris: list, message: str = "", user_id: int = 1) -> str:
     """Describe image data-URIs with the configured/local vision model.
 
@@ -174,13 +187,11 @@ async def describe_data_uris(uris: list, message: str = "", user_id: int = 1) ->
         return ""
     try:
         from app.core.config_manager import get_config as _vc
-        from app.providers.factory import ProviderFactory
         vc = _vc().vision
         model = _user_vision_model(user_id) or getattr(vc, "model", "") or ""
-        if getattr(vc, "provider", ""):
-            provider = ProviderFactory.get_provider(vc.provider)
-            if provider:
-                return await _describe(provider, uris, message)
+        provider = _compat_provider(vc)
+        if provider:
+            return await _describe(provider, uris, message)
         if not model or not _health(model):
             return ""
         from app.runtime.vision_runtime import vision_runtime
@@ -219,15 +230,13 @@ async def execute(ctx: CapabilityContext) -> VisionResult:
     # Prefer a configured vision provider (e.g. ollama), else a local vision bundle.
     try:
         from app.core.config_manager import get_config as _vc
-        from app.providers.factory import ProviderFactory
         vc = _vc().vision
         # The user's default vision model (Settings → Inference) wins; fall back to the global config.
         ctx.vision_model = _user_vision_model(ctx.user_id) or getattr(vc, "model", "") or ctx.model_id
         # Only OpenAI-compatible providers actually attach request.images (openai_compat.py);
         # GGUF/MLX would silently drop them — fall through to the local vision runtime instead.
-        from app.providers.remote.openai_compat import OpenAICompatProvider
-        prov = ProviderFactory.get_provider(vc.provider) if getattr(vc, "provider", "") else None
-        if isinstance(prov, OpenAICompatProvider):
+        prov = _compat_provider(vc)
+        if prov:
             ctx.vision_provider_id = vc.provider
             ctx.vision_provider = prov
             ctx.vision_ready = True

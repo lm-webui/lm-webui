@@ -27,11 +27,35 @@ class RAGProcessor:
             multimodal = multimodal_enabled()
         except Exception:
             multimodal = False
-        # ponytail: SigLIP loads lazily on first upload/query (embedder_multimodal._load) —
-        # no startup warm-up, so boot doesn't pay for it when nothing is uploaded.
 
         self._ready = True
         logger.info("RAGProcessor ready (%s)", "multimodal (granite-embedding + SigLIP)" if multimodal else "granite-embedding")
+
+    def prewarm(self) -> None:
+        """Startup warm (off the event loop): download granite/FlashRank/OCR, download-only SigLIP2.
+
+        Best-effort — each step logs and continues so offline boots still work. Opt out with
+        LMWEBUI_RAG_PREWARM=0.
+        """
+        self.ensure_ready()
+        import os
+        if os.environ.get("LMWEBUI_RAG_PREWARM", "1").strip().lower() in ("0", "false", "no"):
+            return
+        from app.rag.embedder import embed_text
+        from app.rag.reranker import rerank
+        from app.services.file_processor import _get_ocr_engine
+        from app.rag.embedder_multimodal import prewarm as siglip_prewarm
+        steps = (
+            ("granite embedder", lambda: embed_text(["warm"])),
+            ("reranker", lambda: rerank("warm", [{"chunk_id": "warm", "text": "warm"}], top_k=1)),
+            ("ocr", _get_ocr_engine),
+            ("siglip2 (download only)", siglip_prewarm),
+        )
+        for name, fn in steps:
+            try:
+                fn()
+            except Exception as exc:
+                logger.warning("RAG prewarm: %s skipped: %s", name, exc)
 
     def process_file(
         self,
@@ -126,9 +150,8 @@ class RAGProcessor:
 
         count = insert_chunks(records, user_id)
 
-        # Architecture B (multimodal): also ingest into the SigLIP latent tables when
-        # RAG is on and SigLIP is available. Docs get short SigLIP chunks/captions;
-        # images get a vision row + a text anchor. granite-embedding deep-text indexing above is kept.
+        # Also ingest into the SigLIP latent tables when RAG is on and SigLIP is available.
+        # Docs get short SigLIP chunks/captions; images get a vision row + a text anchor.
         try:
             from app.rag.embedder_multimodal import multimodal_enabled
             multimodal = multimodal_enabled()
@@ -140,7 +163,7 @@ class RAGProcessor:
         logger.info("Indexed %d chunks from %s", count, file_name)
         return {"status": "ok", "chunks": count}
 
-    # ── Architecture B: multimodal latent ingestion ─────────────────────────
+    # ── Multimodal latent ingestion ─────────────────────────────────────────
 
     _IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.webp'}
     _AUDIO_EXT = {'.mp3', '.wav', '.m4a', '.flac', '.ogg', '.aac'}

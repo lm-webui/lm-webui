@@ -149,7 +149,8 @@ Files can be attached to conversations through the multimodal composer.
 The current file workflow includes:
 
 - General file uploads for conversation context
-- Image and document processing where supported
+- Image and document processing where supported, including OCR for images and scanned PDFs (RapidOCR, bundled — no model download)
+- Retrieval combining granite embeddings for deep text with SigLIP2 ONNX text + vision cross-modal search; models are pre-downloaded in the background after startup
 - Upload status reporting
 - File references associated with conversations
 - Context retrieval for relevant conversation or file content

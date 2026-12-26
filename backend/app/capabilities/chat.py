@@ -17,7 +17,7 @@ _MAX_IMAGE_DIM = 1024  # downscale retrieved images to this max dimension (visua
 
 
 def _retrieved_image_uris(ctx: CapabilityContext) -> list[str]:
-    """Read cross-modal retrieved image files (Architecture B) into data-URIs.
+    """Read cross-modal retrieved image files into data-URIs.
 
     Images are downscaled to at most ``_MAX_IMAGE_DIM`` on the long edge so a low-VRAM
     vision LLM isn't flooded with full-resolution pages (visual token optimization).
@@ -79,13 +79,28 @@ async def execute(ctx: CapabilityContext) -> Tuple[Any, GenerateRequest]:
         images = None
         model = ctx.model_id
 
-    # Architecture B: add cross-modal retrieved images to the payload so a vision-capable
-    # model can see them alongside user-attached images. Read off the event loop.
-    # Images reach a model ONLY in direct-vision mode (the VL). Never attach image pixels to
-    # the text LLM (describe/text) — it gets the VL description / text context instead.
+    # Add cross-modal retrieved images to a direct-vision request so the VL sees them alongside
+    # user-attached images. Read off the event loop. Pixels reach only the VL; a text LLM gets
+    # the description instead.
     retrieved = await asyncio.to_thread(_retrieved_image_uris, ctx)
-    if retrieved and getattr(ctx, "vision_mode", "direct") == "direct":
-        images = (images or []) + retrieved
+    if retrieved:
+        if direct:
+            images = (images or []) + retrieved
+        else:
+            # Text LLM can't take pixels — describe retrieved images with the VL (configured
+            # compat provider or local vision runtime) and attach the text instead.
+            try:
+                from .vision import describe_data_uris
+                desc = await describe_data_uris(
+                    retrieved, ctx.chat_request.message or "", user_id=ctx.user_id
+                )
+                if desc:
+                    ctx.messages.append({
+                        "role": "system",
+                        "content": f"Description of images retrieved from the user's files:\n{desc}",
+                    })
+            except Exception as exc:
+                logger.warning("Retrieved-image vision describe failed: %s", exc)
 
     req = GenerateRequest(
         model=model,

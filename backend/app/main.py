@@ -443,7 +443,7 @@ async def initialize_app():
                 if config_manager.get_config().rag.enabled:
                     from app.rag.processor import RAGProcessor
                     rag_p = RAGProcessor()
-                    await asyncio.to_thread(rag_p.ensure_ready)
+                    await asyncio.to_thread(rag_p.prewarm)
                     app_state["rag_ready"] = True
                     logger.info("RAG processor initialized (enabled=%s)", config_manager.get_config().rag.enabled)
             except Exception:

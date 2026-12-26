@@ -32,8 +32,19 @@ async def system_info(_: dict = Depends(get_current_user)):
     cpu_percent = psutil.cpu_percent(interval=1)
     
     from app.main import _APP_VERSION
+    try:
+        from app.rag import embedder_multimodal as _mm
+        rag_multimodal = {
+            "available": _mm.is_available(),
+            "backend": "onnx",
+            "model": _mm.MODEL_ID,
+            "cached": _mm.model_cached(),
+        }
+    except Exception:
+        rag_multimodal = {"available": False, "backend": "onnx", "model": None, "cached": False}
     return {
         "app_version": _APP_VERSION,
+        "rag_multimodal": rag_multimodal,
         "platform": {
             "system": platform.system(),
             "release": platform.release(),

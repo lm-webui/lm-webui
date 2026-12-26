@@ -178,8 +178,9 @@ llm:
 
 1. Drag and drop files into the chat area
 2. Supported formats:
-   - **Images**: PNG, JPG, WebP (OCR text will be extracted)
-   - **Documents**: PDF, DOCX (text content will be extracted)
+   - **Images**: PNG, JPG, WebP — text extracted with OCR (RapidOCR, bundled with the app; no model download)
+   - **Documents**: PDF (scanned PDFs fall back to OCR), DOCX, spreadsheets (XLSX/XLS), plain text/Markdown
+   - **Audio**: MP3, WAV, M4A, FLAC, OGG, AAC — transcribed when an ASR provider is enabled
 3. Files are automatically added to conversation context
 
 ### Streaming and cancellation

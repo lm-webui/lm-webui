@@ -20,7 +20,7 @@ from .intent_classifier import IntentRequest, IntentResult, ProcessingClass, cla
 class ExecutionPlan:
     """What the orchestrator should run for this request (chat path)."""
     retrieve: bool = False      # run RAG retrieval (knowledge search)
-    latent_retrieve: bool = False  # Architecture B: multimodal latent retrieval (granite-embedding + SigLIP)
+    latent_retrieve: bool = False  # multimodal latent retrieval (granite-embedding + SigLIP)
     file_context: bool = False  # inject direct extracted text of attachments
     search: bool = False        # run web search
     vision: bool = False        # image attachment -> vision model
@@ -101,8 +101,7 @@ def plan(
         return p  # image generation takes over
 
     # A linked YouTube video → transcribe and summarize (independent of other modalities).
-    # Checked here, above the LIVE branch, because that branch returns early — a recency-cued
-    # message that also linked a video ("what's new with <link>?") used to lose transcription.
+    # Checked above the LIVE branch, because that branch returns early.
     # Deliberately below the image_mode / GENERATE returns: those own the request outright, and an
     # image-mode request with a pasted link must not also pay for a video transcription.
     if YOUTUBE_RE.search(message or ""):
@@ -149,12 +148,10 @@ def plan(
         if has_docs:
             p.file_context = True
         # RAG only when the user targets past data: the message references a doc, OR a doc
-        # was attached to THIS message (not merely backfilled conversation docs). A general
-        # follow-up in a doc-conversation no longer auto-triggers RAG.
+        # was attached to THIS message (not merely backfilled conversation docs).
         targets_doc = bool(_DOC_HINTS.search(message))
         if targets_doc or (has_docs and not backfilled):
             if _multimodal_enabled():
-                # Architecture B — multimodal latent retrieval (granite-embedding deep-text + SigLIP short/vision).
                 p.latent_retrieve = True
             else:
                 p.retrieve = True
@@ -163,12 +160,6 @@ def plan(
     # modalities: a message already carrying retrieved documents, an image (vision/OCR) or a file
     # is answered from that material, and bolting a web search onto it costs a search plus up to
     # three page fetches while diluting the context it was actually asked about.
-    #
-    # This block used to do exactly that composition ("vision/RAG → websearch → LLM compose"), which
-    # meant "summarize the attached PDF" also searched the web. The only path that sets `search` now
-    # is the LIVE branch above — a text message that asked for something current, with the toggle on.
-    #
-    # Image generation never reached here: `image_mode` and the GENERATE intent both return earlier.
-    # (The YouTube transcribe check also lives above now — see the LIVE branch.)
+    # The only path that sets `search` is the LIVE branch above.
 
     return p
