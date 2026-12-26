@@ -23,6 +23,7 @@ export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  thinking?: string;
   timestamp: Date;
   isLoading?: boolean;
   model?: string;
@@ -69,6 +70,7 @@ export class ChatService {
       setMessages: (messages: Message[]) => void;
       setIsLoading: (loading: boolean) => void;
       onChunk?: (chunk: string) => void;
+      onThinking?: (chunk: string) => void;
       onStatus?: (stage: string, message: string) => void;
       onSources?: (data: { context_used?: any; sources?: any[]; retrieved_images?: string[] }) => void;
       onImage?: (imageUrl: string) => void;
@@ -215,6 +217,7 @@ export class ChatService {
           processedResponse += token;
           options.onChunk?.(token);
         },
+        onThinking: (chunk) => options.onThinking?.(chunk),
         onStatus: (stage, msg) => options.onStatus?.(stage, msg),
         onSources: (data) => {
           sourcesPayload = data;

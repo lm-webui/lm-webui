@@ -9,6 +9,8 @@ from typing import Dict, List, Optional
 from pathlib import Path
 from urllib.parse import urlparse
 
+from app.services.gguf_manager import is_gguf_filename
+
 logger = logging.getLogger(__name__)
 
 class GGUFResolver:
@@ -80,7 +82,7 @@ class GGUFResolver:
             # Filter for GGUF files
             gguf_files = []
             for file_info in files_data:
-                if file_info.get('type') == 'file' and file_info.get('path', '').endswith('.gguf'):
+                if file_info.get('type') == 'file' and is_gguf_filename(file_info.get('path', '')):
                     file_url = f"https://huggingface.co/{repo_id}/resolve/main/{file_info['path']}"
                     if tag:
                         file_url = f"https://huggingface.co/{repo_id}/resolve/{tag}/{file_info['path']}"
@@ -202,7 +204,7 @@ class GGUFResolver:
             parsed_url = urlparse(url)
             filename = Path(parsed_url.path).name
             
-            if not filename.endswith('.gguf'):
+            if not is_gguf_filename(filename):
                 return {
                     "type": "error",
                     "error": "URL does not point to a GGUF file"

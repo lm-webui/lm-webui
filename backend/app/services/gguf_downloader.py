@@ -110,6 +110,8 @@ class GGUFDownloadManager:
         # Single chokepoint for the client-supplied filename — both callers (gguf.py,
         # comfyui.py) route through here. Resolved before it can reach open(), and
         # re-raised as ValueError so each route's existing handler turns it into a 400.
+        from app.services.gguf_manager import to_gguf_filename
+        filename = to_gguf_filename(filename)
         dest_dir = target_dir if target_dir else self.models_dir
         try:
             safe_path(dest_dir, filename)
@@ -268,15 +270,17 @@ class GGUFDownloadManager:
         for f in files:
             if not self._validate_url(f["url"]):
                 raise ValueError("Invalid download URL. Domain not allowed or resolves to private IP.")
+            from app.services.gguf_manager import to_gguf_filename
+            fname = to_gguf_filename(f["filename"])
             target_dir = f.get("target_dir")
             dest_dir = Path(target_dir) if target_dir else self.models_dir
             try:
-                safe_path(dest_dir, f["filename"])
+                safe_path(dest_dir, fname)
             except ValidationException:
-                raise ValueError(f"Invalid filename: {f['filename']}")
+                raise ValueError(f"Invalid filename: {fname}")
             size = int(f.get("size_bytes") or 0)
             entries.append({
-                "url": f["url"], "filename": f["filename"], "target_dir": str(dest_dir),
+                "url": f["url"], "filename": fname, "target_dir": str(dest_dir),
                 "size_bytes": size, "status": "pending", "progress": 0,
                 "downloaded_bytes": 0, "total_bytes": 0, "attempts": 0, "error": None,
             })

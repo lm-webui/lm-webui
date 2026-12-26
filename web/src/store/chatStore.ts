@@ -5,6 +5,7 @@ interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  thinking?: string;
   type?: string;
   created_at: string;
   timestamp?: Date;
@@ -52,6 +53,7 @@ interface ChatStore {
   updateConversationTitle: (chatId: string, title: string) => Promise<void>;
   updateConversation: (chatId: string, updates: Partial<Conversation>) => void;
   streamMessageChunk: (chatId: string, messageId: string, chunk: string) => void;
+  streamMessageThinking: (chatId: string, messageId: string, chunk: string) => void;
   finalizeMessage: (chatId: string, messageId: string, fields: Partial<Message> & Record<string, any>) => void;
   deleteConversation: (chatId: string) => Promise<void>;
   ensureConversation: () => Promise<string>;
@@ -470,6 +472,44 @@ export const useChatStore = create<ChatStore>()(
                 ...conversation,
                 messages,
               },
+            },
+          };
+        });
+      },
+
+      // Append a reasoning/thinking delta to the streaming assistant message (separate from content).
+      streamMessageThinking: (chatId: string, messageId: string, chunk: string) => {
+        set(state => {
+          const conversation = state.conversations[chatId];
+          if (!conversation) return state;
+
+          const messages = [...conversation.messages];
+          const messageIndex = messages.findIndex(m => m.id === messageId);
+
+          if (messageIndex > -1) {
+            const message = messages[messageIndex];
+            if (message) {
+              messages[messageIndex] = {
+                ...message,
+                thinking: (message.thinking || "") + chunk,
+                isLoading: true,
+              };
+            }
+          } else {
+            messages.push({
+              id: messageId,
+              role: 'assistant',
+              content: '',
+              thinking: chunk,
+              isLoading: true,
+              created_at: new Date().toISOString(),
+            });
+          }
+
+          return {
+            conversations: {
+              ...state.conversations,
+              [chatId]: { ...conversation, messages },
             },
           };
         });

@@ -10,6 +10,7 @@ llama-server binary instead of a rebuildable Python wheel.
 import json
 import logging
 import os
+from pathlib import Path
 from typing import List, Dict, Optional, Any, AsyncGenerator
 
 from ..base import BaseProvider
@@ -79,6 +80,24 @@ def _error_message(exc: BaseException) -> str:
         if isinstance(err, dict) and err.get("message"):
             return str(err["message"])
     return str(exc)
+
+
+def _resolve_aux_path(value: Optional[str], model_path: str) -> Optional[str]:
+    """Resolve a ModelSpec side-file (template, mmproj, draft) relative to the model's bundle dir."""
+    if not value:
+        return value
+    p = Path(value)
+    if p.is_absolute():
+        return str(p)
+    return str((Path(model_path).parent / p).resolve())
+
+
+_SAMPLING_FIELDS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty")
+_SPEC_FIELDS = (
+    "ctx_size", "n_gpu_layers", "flash_attn", "cache_type_k", "cache_type_v",
+    "parallel", "jinja", "chat_template_file", "chat_template_kwargs", "mmproj",
+    "reasoning_effort", "reasoning_budget", "draft_model", "spec_type",
+) + _SAMPLING_FIELDS
 
 
 class GGUFProvider(BaseProvider):
@@ -215,14 +234,19 @@ class GGUFProvider(BaseProvider):
             "n_threads": cfg["n_threads"],
             "use_mlock": cfg["use_mlock"],
             "use_mmap": cfg["use_mmap"],
-            "chat_template_file": spec.chat_template_file,
-            "chat_template_kwargs": spec.chat_template_kwargs,
+            "chat_template_file": None,
+            "chat_template_kwargs": None,
+            "reasoning_effort": None,
+            "reasoning_budget": None,
+            "draft_model": None,
+            "spec_type": None,
             "extra_args": extra_global + list(spec.extra_args),
-            "mmproj": spec.mmproj,
+            "mmproj": None,
             "capabilities": list(spec.capabilities),
         }
-        for field in ("ctx_size", "n_gpu_layers", "flash_attn", "cache_type_k", "cache_type_v",
-                      "parallel", "jinja", "chat_template_file", "chat_template_kwargs"):
+        for field in _SAMPLING_FIELDS:
+            eff[field] = None
+        for field in _SPEC_FIELDS:
             val = getattr(spec, field)
             if val is not None:
                 eff[field] = val
@@ -231,14 +255,22 @@ class GGUFProvider(BaseProvider):
             if isinstance(req_over, dict):
                 for key in ("ctx_size", "n_gpu_layers", "flash_attn", "cache_type_k", "cache_type_v",
                             "parallel", "jinja", "n_threads", "use_mlock", "use_mmap",
-                            "chat_template_kwargs", "extra_args", "capabilities"):
+                            "chat_template_kwargs", "extra_args", "capabilities",
+                            "reasoning_effort", "reasoning_budget", "draft_model", "spec_type",
+                            *_SAMPLING_FIELDS):
                     if req_over.get(key) is not None:
                         eff[key] = req_over[key]
         bundle = _find_bundle_for_path(model_path) or {}
         eff["mmproj"] = eff["mmproj"] or bundle.get("mmproj")
         if bundle.get("mmproj") and "vision" not in eff["capabilities"]:
             eff["capabilities"].append("vision")
+        for key in ("chat_template_file", "mmproj", "draft_model"):
+            eff[key] = _resolve_aux_path(eff.get(key), model_path)
         return eff
+
+    @staticmethod
+    def _sampling_from(eff: Dict[str, Any]) -> Dict[str, Any]:
+        return {k: eff[k] for k in _SAMPLING_FIELDS if eff.get(k) is not None}
 
     def _build_args_for(self, model_path: str, eff: Dict[str, Any]):
         def make_args(port: int) -> list[str]:
@@ -257,6 +289,10 @@ class GGUFProvider(BaseProvider):
                 mmproj=eff["mmproj"],
                 chat_template_file=eff["chat_template_file"],
                 chat_template_kwargs=eff["chat_template_kwargs"],
+                reasoning_effort=eff.get("reasoning_effort"),
+                reasoning_budget=eff.get("reasoning_budget"),
+                draft_model=eff.get("draft_model"),
+                spec_type=eff.get("spec_type"),
                 extra_args=eff["extra_args"],
                 port=port,
             )
@@ -312,6 +348,7 @@ class GGUFProvider(BaseProvider):
                 payload = build_chat_payload(
                     request, stream=False, n_ctx=eff["ctx_size"],
                     capabilities=eff["capabilities"], model_name=os.path.basename(model_meta.path),
+                    sampling=self._sampling_from(eff),
                 )
                 output = await self._manager.post_json(payload)
                 choice = (output.get("choices") or [{}])[0]
@@ -343,6 +380,7 @@ class GGUFProvider(BaseProvider):
                 payload = build_chat_payload(
                     request, stream=True, n_ctx=eff["ctx_size"],
                     capabilities=eff["capabilities"], model_name=os.path.basename(model_meta.path),
+                    sampling=self._sampling_from(eff),
                 )
                 stream_gen = self._manager.stream_sse(payload)
                 async for line in stream_gen:

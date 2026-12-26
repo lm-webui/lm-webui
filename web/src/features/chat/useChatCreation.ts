@@ -79,6 +79,7 @@ export function useChatCreation(options?: UseChatCreationOptions) {
     if (!message.trim()) return false;
 
     const streamMessageChunk = useChatStore.getState().streamMessageChunk;
+    const streamMessageThinking = useChatStore.getState().streamMessageThinking;
     const targetIdRef = { current: "" };
 
     // Use the options passed to the hook, or fallback values
@@ -194,6 +195,15 @@ export function useChatCreation(options?: UseChatCreationOptions) {
           if (chunk) receivedContent = true;
           if (targetIdRef.current && targetConversationId) {
             streamMessageChunk(targetConversationId, targetIdRef.current, chunk);
+          }
+        },
+        onThinking: (chunk: string) => {
+          if (chunk && !receivedContent) {
+            receivedContent = true;
+            setSearchStatus(null);
+          }
+          if (targetIdRef.current && targetConversationId) {
+            streamMessageThinking(targetConversationId, targetIdRef.current, chunk);
           }
         },
         onStatus: (stage: string, message: string) => {

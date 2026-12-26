@@ -152,6 +152,7 @@ export async function chatWithModel(req: ChatRequest): Promise<any> {
 
 export interface StreamCallbacks {
   onToken?: (token: string) => void;
+  onThinking?: (chunk: string) => void;
   onStatus?: (stage: string, message: string) => void;
   onSources?: (data: { context_used?: any; sources?: any[]; retrieved_images?: string[]; search_query?: string; search_provider?: string; retrieved_at?: string }) => void;
   onImage?: (imageUrl: string) => void;
@@ -227,6 +228,9 @@ function dispatchStreamEvent(ev: any, cb: StreamCallbacks): void {
   switch (ev.type) {
     case 'token':
       if (ev.content) cb.onToken?.(ev.content);
+      break;
+    case 'thinking':
+      if (ev.content) cb.onThinking?.(ev.content);
       break;
     case 'status':
       if (ev.data) cb.onStatus?.(ev.data.stage, ev.data.message);

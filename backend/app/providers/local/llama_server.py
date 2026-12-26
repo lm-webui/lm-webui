@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -158,6 +159,10 @@ def build_server_args(
     mmproj: Optional[str] = None,
     chat_template_file: Optional[str] = None,
     chat_template_kwargs: Optional[Any] = None,
+    reasoning_effort: Optional[str] = None,
+    reasoning_budget: Optional[int] = None,
+    draft_model: Optional[str] = None,
+    spec_type: Optional[str] = None,
     extra_args: Optional[list[str]] = None,
     host: str = _HOST,
     port: int = 0,
@@ -207,6 +212,14 @@ def build_server_args(
             args += ["--chat-template-kwargs", payload]
         except (TypeError, ValueError):
             pass
+    if reasoning_effort:
+        args += ["--reasoning-effort", str(reasoning_effort)]
+    if reasoning_budget is not None:
+        args += ["--reasoning-budget", str(int(reasoning_budget))]
+    if draft_model:
+        args += ["--spec-draft-model", str(draft_model)]
+    if spec_type:
+        args += ["--spec-type", str(spec_type)]
     if api_key:
         args += ["--api-key", api_key]
     if extra_args:
@@ -224,17 +237,23 @@ _OPTIONAL_FIELD_CAPS = {
 }
 
 
+_SAMPLING_KEYS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty")
+
+
 def build_chat_payload(
     request: GenerateRequest,
     stream: bool = False,
     n_ctx: Optional[int] = None,
     capabilities: Optional[list[str]] = None,
     model_name: Optional[str] = None,
+    sampling: Optional[dict] = None,
 ) -> dict:
     """OpenAI-compatible /v1/chat/completions payload. Pure; omits unset fields.
 
     ``capabilities`` gates optional OpenAI/llama-server fields so templates that reject
     them (e.g. custom tool/grammar formats) never receive them. None = no gating.
+    ``sampling`` holds per-model card defaults (ModelSpec); applied after request fields
+    and before per-request metadata overrides.
     """
     payload: dict[str, Any] = {
         "model": model_name or request.model,
@@ -257,9 +276,14 @@ def build_chat_payload(
     if stop:
         payload["stop"] = stop
 
+    if isinstance(sampling, dict):
+        for key in _SAMPLING_KEYS:
+            if sampling.get(key) is not None:
+                payload[key] = sampling[key]
+
     meta = getattr(request, "metadata", None) or {}
     if isinstance(meta, dict):
-        for key in ("top_k", "min_p", "repeat_penalty"):
+        for key in _SAMPLING_KEYS:
             if meta.get(key) is not None:
                 payload[key] = meta[key]
         # Optional OpenAI fields: only when explicitly provided/truthy and supported.
@@ -303,6 +327,10 @@ _CORRUPT_RE = re.compile(
     re.IGNORECASE,
 )
 _JINJA_RE = re.compile(r"(Jinja Exception:.*|(?:error|fail|invalid|exception)[^\n]*chat template|chat template[^\n]*(?:error|fail|parse|exception|invalid).*)", re.IGNORECASE)
+_QTYPE_RE = re.compile(r"unknown type\s+\d+|unsupported tensor type|unknown gguf type|type\s+\d+\s+not supported", re.IGNORECASE)
+_METAL_RE = re.compile(r"failed to create command queue|ggml_metal_init: error", re.IGNORECASE)
+# Speculative draft-only architectures: not runnable as `--model`.
+_DRAFT_ARCHS = {"dflash", "dspark"}
 
 
 def classify_llama_error(text: str = "", http_body: Optional[str] = None) -> str:
@@ -313,10 +341,19 @@ def classify_llama_error(text: str = "", http_body: Optional[str] = None) -> str
     m = _ARCH_RE.search(combined)
     if m:
         arch = m.group(1)
+        if arch in _DRAFT_ARCHS:
+            return (
+                f"'{arch}' is a speculative draft model, not a standalone chat model. "
+                "Load the target model instead and set gguf.models.<target>.draft_model "
+                f"(path to this file) and spec_type (e.g. draft-{arch}) in config.yaml."
+            )
         return (
             f"Model architecture '{arch}' is not supported by this llama-server build. "
-            "Update llama-server to a newer llama.cpp release (e.g. spark2_5 needs b10828+, "
-            "Ternary Bonsai 2.5 Q2_0 needs b11556+), or point LLAMA_SERVER_BIN at a newer binary."
+            "Update llama-server to llama.cpp b13721 or newer (mainline inkling2_loop needs b12611+, "
+            "qwen35 / Ternary Bonsai Q2_0 needs b11556+, muse-glimmer and spark2_5 b10828+), or set "
+            "gguf.models.<id>.binary_path to a build/fork that has this architecture. Unsloth root "
+            "Inkling-2 files need the Mainline_Support copies; fork-only quant types (PrismML "
+            "PTQ1_0/PQ2_0, Puli TQ1_G) need the matching fork binary."
         )
 
     jinja_match = _JINJA_RE.search(combined)
@@ -325,6 +362,21 @@ def classify_llama_error(text: str = "", http_body: Optional[str] = None) -> str
         jinja_line = next((ln for ln in lines if "Jinja Exception" in ln), None)
         jinja_line = jinja_line or jinja_match.group(1).strip()
         return f"Chat template error: {jinja_line}"
+
+    if _QTYPE_RE.search(combined):
+        return (
+            "The model uses a tensor/quant type this llama-server build doesn't recognize "
+            "(e.g. fork-only TQ1_G / PTQ1_0 / PQ2_0). Update llama-server, or set "
+            "gguf.models.<id>.binary_path to the matching llama.cpp fork build. "
+            f"Details: {combined.splitlines()[0][:200]}"
+        )
+
+    if _METAL_RE.search(combined):
+        return (
+            "Metal GPU initialization failed (llama.cpp b13665+ needs CoreGraphics on macOS 14 to "
+            "find the Metal device). If the backend launched llama-server directly, disable Metal "
+            "for this model with gguf.models.<id>.extra_args: ['--device', 'none'] (CPU), or upgrade macOS."
+        )
 
     if _OOM_RE.search(combined):
         return (
@@ -371,11 +423,12 @@ def resolve_server_bin(configured: str = "", preferred: str = "") -> str:
         configured = configured.strip()
         searched.append(configured)
         return _require_executable("Config gguf.server_bin", configured)
-    which = shutil.which("llama-server")
+    which = shutil.which("llama-server") or shutil.which("llama-server.exe")
     if which:
         return which
     searched.append("PATH (llama-server)")
-    home_bin = Path(os.environ.get("LMWEBUI_HOME", str(Path.home() / ".lmwebui"))) / "bin" / "llama-server"
+    bin_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    home_bin = Path(os.environ.get("LMWEBUI_HOME", str(Path.home() / ".lmwebui"))) / "bin" / bin_name
     searched.append(str(home_bin))
     if home_bin.is_file() and os.access(home_bin, os.X_OK):
         return str(home_bin)
@@ -385,6 +438,34 @@ def resolve_server_bin(configured: str = "", preferred: str = "") -> str:
         ". Set LLAMA_SERVER_BIN=/path/to/llama-server or install llama.cpp "
         "(https://github.com/ggml-org/llama.cpp/releases).",
     )
+
+
+def server_env() -> dict:
+    """Environment for every llama-server child (text and vision)."""
+    env = os.environ.copy()
+    # macOS 14 workaround: llama.cpp b13665+ stopped linking MetalKit/CoreGraphics, and on
+    # macOS 14 MTLCreateSystemDefaultDevice returns nil unless CoreGraphics is loaded
+    # ("failed to create command queue"). Preloading the framework restores Metal; harmless
+    # on other macOS versions (see ollama/ollama#20870).
+    if sys.platform == "darwin":
+        cg = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+        existing = env.get("DYLD_INSERT_LIBRARIES", "")
+        if cg not in existing:
+            env["DYLD_INSERT_LIBRARIES"] = f"{existing}:{cg}" if existing else cg
+    return env
+
+
+def server_version(path: str) -> str:
+    """First line of ``llama-server --version`` (e.g. 'version: 1.2.0-dev (build 13721, ...)'), or ''."""
+    try:
+        res = subprocess.run(
+            [path, "--version"], capture_output=True, text=True, errors="replace", timeout=5,
+            env=server_env(),
+        )
+        lines = (res.stdout or res.stderr or "").strip().splitlines()
+        return lines[0].strip() if lines else ""
+    except Exception:
+        return ""
 
 
 def allocate_port(requested: int = 0, forbidden: Optional[set[int]] = None) -> int:
@@ -498,6 +579,7 @@ class LlamaServerManager:
             *argv,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
+            env=server_env(),
         )
 
     async def _drain(self, proc: Any) -> None:

@@ -57,6 +57,21 @@ def _is_mmproj(name: str) -> bool:
     return "mmproj" in name.lower()
 
 
+# Some HF repos (e.g. Inkling Mainline_Support) stash GGUF files as `.gguf_file`.
+GGUF_SUFFIXES = (".gguf", ".gguf_file")
+
+
+def is_gguf_filename(name: str) -> bool:
+    return Path(name).name.lower().endswith(GGUF_SUFFIXES)
+
+
+def to_gguf_filename(name: str) -> str:
+    """Canonical stored filename: `.gguf_file` -> `.gguf`."""
+    if name.lower().endswith(".gguf_file"):
+        return name[:-len(".gguf_file")] + ".gguf"
+    return name
+
+
 def scan_bundles() -> List[Dict]:
     """Single source of truth for installed GGUF models, text or multimodal.
 
@@ -85,16 +100,19 @@ def scan_bundles() -> List[Dict]:
             for d in sorted(MODELS_DIR.iterdir()):
                 if not d.is_dir():
                     continue
-                files = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() == ".gguf"]
-                mains = [f for f in files if not _is_mmproj(f.name)]
+                files = [f for f in d.iterdir() if f.is_file() and is_gguf_filename(f.name)]
+                # Largest non-mmproj file is the main model; smaller sidecars (draft/MTP
+                # speculative GGUFs, templates) stay in the dir for ModelSpec to reference.
+                mains = sorted((f for f in files if not _is_mmproj(f.name)),
+                               key=lambda f: f.stat().st_size, reverse=True)
                 if not mains:
                     continue
-                mmprojs = [f for f in files if _is_mmproj(f.name)]
+                mmprojs = sorted((f for f in files if _is_mmproj(f.name)), key=lambda f: f.name)
                 add(d.name, mains[0], mmprojs[0] if mmprojs else None, False)
 
             # Legacy flat files directly in models/gguf/
-            for f in sorted(MODELS_DIR.glob("*.gguf")):
-                if f.is_file():
+            for f in sorted(MODELS_DIR.iterdir()):
+                if f.is_file() and is_gguf_filename(f.name):
                     add(f.name, f, None, True)
 
         # Legacy vision bundles under models/vision/<name>/
@@ -103,11 +121,12 @@ def scan_bundles() -> List[Dict]:
             for d in sorted(vision_root.iterdir()):
                 if not d.is_dir():
                     continue
-                files = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() == ".gguf"]
-                mains = [f for f in files if not _is_mmproj(f.name)]
+                files = [f for f in d.iterdir() if f.is_file() and is_gguf_filename(f.name)]
+                mains = sorted((f for f in files if not _is_mmproj(f.name)),
+                               key=lambda f: f.stat().st_size, reverse=True)
                 if not mains:
                     continue
-                mmprojs = [f for f in files if _is_mmproj(f.name)]
+                mmprojs = sorted((f for f in files if _is_mmproj(f.name)), key=lambda f: f.name)
                 add(d.name, mains[0], mmprojs[0] if mmprojs else None, True)
 
         return bundles

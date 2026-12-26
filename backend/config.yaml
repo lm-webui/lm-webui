@@ -54,4 +54,16 @@ gguf:
   jinja: true
   startup_timeout_s: 180
   extra_args: []
-  models: {}              # per-model ModelSpec overrides: {engine?, backend?, binary_path?, capabilities?, ctx_size?, n_gpu_layers?, flash_attn?, cache_type_k/v?, parallel?, jinja?, chat_template_file?, chat_template_kwargs?, mmproj?, extra_args?}
+  # Per-model ModelSpec overrides, keyed by bundle name. Precedence:
+  #   engine defaults < global config/env < models.<id> (here) < per-request metadata["gguf"]
+  # Fields: engine?, backend?, binary_path? (fork build), capabilities? (chat|tools|vision|thinking),
+  #   ctx_size?, n_gpu_layers?, flash_attn?, cache_type_k/v?, parallel?, jinja?,
+  #   chat_template_file? / chat_template_kwargs? (relative paths resolve against the bundle dir),
+  #   mmproj?, temperature?/top_p?/top_k?/min_p?/repeat_penalty? (model-card sampling defaults),
+  #   reasoning_effort?/reasoning_budget?, draft_model? + spec_type? (speculative decoding), extra_args?
+  # Examples:
+  #   Inkling-2-Mini:   {ctx_size: 32768, temperature: 1.0, top_p: 1.0, top_k: 0, min_p: 0.0}
+  #   Qwen3-0.6B:       {temperature: 0.6, top_p: 0.95, top_k: 20}
+  #   LFM3-1.7B:        {draft_model: "../LFM3-1.7B-DFlash2-Q4_K_M/LFM3-1.7B-DFlash2-Q4_K_M.gguf", spec_type: "draft-dflash2"}
+  #   Ternary-Bonsai-2-9B: {binary_path: "/path/to/prism-llama-server"}  # fork-only quants (PTQ1_0/PQ2_0)
+  models: {}

@@ -124,6 +124,7 @@ interface MessageProps {
     id: string;
     role: "user" | "assistant";
     content: string;
+    thinking?: string;
     timestamp: Date;
     isLoading?: boolean;
     model?: string;
@@ -303,6 +304,21 @@ export function Message({
               {/* Image loading skeleton */}
               {message.type === "image_loading" && (
                 <ImageLoadingSkeleton />
+              )}
+
+              {/* Model reasoning / thinking (streamed live, not part of the saved answer) */}
+              {message.thinking && (
+                <details
+                  className="mb-3 rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 px-3 py-2 not-prose"
+                  open={!!message.isLoading}
+                >
+                  <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none">
+                    Thinking
+                  </summary>
+                  <div className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                    {message.thinking}
+                  </div>
+                </details>
               )}
 
               {/* Shimmering streaming indicator — indeterminate, no fake progress */}
