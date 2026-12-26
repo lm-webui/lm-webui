@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   HardDrive, Trash2, Cpu, CloudDownload, Loader2, CheckCircle, Search, FolderOpen,
-  ChevronDown, Eye, Zap, RefreshCw,
+  ChevronDown, Eye, RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -36,9 +36,6 @@ interface LlamaCppTabProps {
   applyingConfig: boolean;
   applyGgufConfig: () => void;
   gpuInfo: any;
-  installingGpu: boolean;
-  installGpuAcceleration: () => void;
-  ggufRuntime?: any;
   ggufReady: boolean;
   ggufBackend: string;
   llamaServerPresent: boolean;
@@ -57,7 +54,7 @@ interface LlamaCppTabProps {
 export function LlamaCppTab({
   loadingModels, ggufQuery, setGgufQuery, ggufRows,
   ggufHealth, ggufConfig, setGgufConfig, applyingConfig, applyGgufConfig,
-  gpuInfo, installingGpu, installGpuAcceleration, ggufRuntime, ggufReady,
+  gpuInfo, ggufReady,
   ggufBackend, llamaServerPresent, chatHasModel, visionHasModel,
   setDownloadModal, deleteModel,
   setDefaultVision, estimateMaxModel, formatFileSize, StatusIcon,
@@ -132,7 +129,7 @@ export function LlamaCppTab({
               </button>
             </div>
 
-            {/* Detected GPU + install */}
+            {/* Detected GPU */}
             <div className="flex items-center justify-between">
               <div>
                 <Label className="text-xs">Detected GPU</Label>
@@ -142,18 +139,6 @@ export function LlamaCppTab({
                     : "🖥️ No discrete GPU detected. Using CPU."}
                 </p>
               </div>
-              {gpuInfo?.has_gpu && !gpuInfo?.gpu_accelerated && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1"
-                  onClick={installGpuAcceleration}
-                  disabled={installingGpu}
-                >
-                  {installingGpu ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
-                  {installingGpu ? "Installing..." : "Install GPU Acceleration"}
-                </Button>
-              )}
               {gpuInfo?.gpu_accelerated && (
                 <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
                   <CheckCircle className="h-3 w-3 mr-1" /> GPU Accelerated
@@ -230,13 +215,9 @@ export function LlamaCppTab({
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-2 pt-1 text-xs text-muted-foreground">
             <div className="flex items-center justify-between">
-              <span>llama-cpp-python</span>
-              <span className="font-mono">{ggufRuntime?.version ? `v${ggufRuntime.version}` : "—"}</span>
-            </div>
-            <div className="flex items-center justify-between">
               <span>llama-server</span>
               <span className={llamaServerPresent ? "text-green-600" : "text-amber-600"}>
-                {llamaServerPresent ? "available" : "not on PATH"}
+                {llamaServerPresent ? "available" : "not found"}
               </span>
             </div>
             <div className="flex items-center justify-between">

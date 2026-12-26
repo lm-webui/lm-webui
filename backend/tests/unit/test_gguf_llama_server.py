@@ -628,6 +628,177 @@ async def _async(value):
     return value
 
 
+# ── wide compatibility (per-model card settings, draft, .gguf_file, b13721) ──
+
+def test_args_spec_and_reasoning_flags():
+    args = build_server_args(
+        "/m/main.gguf",
+        reasoning_effort="high",
+        reasoning_budget=0,
+        draft_model="/m/draft.gguf",
+        spec_type="draft-dflash2",
+    )
+    assert args[args.index("--reasoning-effort") + 1] == "high"
+    assert args[args.index("--reasoning-budget") + 1] == "0"  # 0 = disabled, not falsy-skipped
+    assert args[args.index("--spec-draft-model") + 1] == "/m/draft.gguf"
+    assert args[args.index("--spec-type") + 1] == "draft-dflash2"
+    # unset → no flags
+    plain = build_server_args("/m/main.gguf")
+    for flag in ("--reasoning-effort", "--reasoning-budget", "--spec-draft-model", "--spec-type"):
+        assert flag not in plain
+
+
+def test_payload_sampling_override_and_metadata_precedence():
+    # request fields < ModelSpec sampling < per-request metadata
+    req = GenerateRequest(model="m", messages=[{"role": "user", "content": "hi"}],
+                          temperature=0.7, top_p=0.8,
+                          metadata={"top_k": 20, "min_p": 0.05})
+    p = build_chat_payload(req, stream=False,
+                           sampling={"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0})
+    assert p["temperature"] == 1.0  # ModelSpec beats request temperature
+    assert p["top_p"] == 1.0
+    assert p["top_k"] == 20         # metadata beats ModelSpec
+    assert p["min_p"] == 0.05       # metadata beats ModelSpec
+    # top_k=0 is a valid "disabled" value and must be forwarded, not dropped
+    req_plain = GenerateRequest(model="m", messages=[{"role": "user", "content": "hi"}], temperature=0.7)
+    p0 = build_chat_payload(req_plain, stream=False, sampling={"top_k": 0})
+    assert p0["top_k"] == 0
+
+
+def test_model_spec_card_fields_and_aux_path_resolution():
+    import types
+    from app.providers.local.gguf import GGUFProvider
+    from app.providers.local.model_spec import ModelSpec
+
+    spec = ModelSpec.model_validate({
+        "temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0,
+        "reasoning_effort": "low", "reasoning_budget": -1,
+        "draft_model": "LFM3-dflash2.gguf", "spec_type": "draft-dflash2",
+        "chat_template_file": "tpl.jinja",
+    })
+    assert spec.top_k == 0 and spec.min_p == 0.0 and spec.spec_type == "draft-dflash2"
+
+    prov = GGUFProvider()
+    base_cfg = prov.get_config()
+    prov.get_config = lambda: base_cfg  # type: ignore[method-assign]
+    gguf_cfg = types.SimpleNamespace(
+        models={"LFM3": {
+            "temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0,
+            "draft_model": "LFM3-dflash2.gguf", "spec_type": "draft-dflash2",
+            "chat_template_file": "tpl.jinja",
+            "reasoning_effort": "low", "reasoning_budget": -1,
+        }},
+        extra_args=[], server_bin="", startup_timeout_s=180,
+    )
+    prov._gguf_cfg = lambda: gguf_cfg  # type: ignore[method-assign]
+    model_path = "/models/gguf/LFM3/LFM3-Q4_K_M.gguf"
+
+    eff = prov._effective_spec(model_path, "LFM3", None)
+    # relative aux paths resolve against the model's bundle dir; absolute stay as-is
+    assert eff["draft_model"] == str(Path("/models/gguf/LFM3/LFM3-dflash2.gguf").resolve())
+    assert eff["chat_template_file"] == str(Path("/models/gguf/LFM3/tpl.jinja").resolve())
+    assert eff["spec_type"] == "draft-dflash2"
+    assert eff["reasoning_effort"] == "low" and eff["reasoning_budget"] == -1
+    assert prov._sampling_from(eff) == {
+        "temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0,
+    }
+
+    # per-request metadata["gguf"] overrides ModelSpec (incl. sampling)
+    req = GenerateRequest(model="LFM3", messages=[{"role": "user", "content": "hi"}],
+                          metadata={"gguf": {"top_k": 40, "spec_type": "draft-dspark"}})
+    eff2 = prov._effective_spec(model_path, "LFM3", req)
+    assert eff2["top_k"] == 40 and eff2["spec_type"] == "draft-dspark"
+    assert eff2["temperature"] == 1.0  # untouched fields keep ModelSpec
+
+
+def test_scan_bundles_largest_main_and_gguf_file():
+    import tempfile
+    from app.services import gguf_manager
+
+    assert gguf_manager.is_gguf_filename("Inkling-2-Mini-UD-Q4_K_XL.gguf_file")
+    assert gguf_manager.is_gguf_filename("main.gguf")
+    assert not gguf_manager.is_gguf_filename("notes.txt")
+    assert gguf_manager.to_gguf_filename("Inkling-2-Mini-UD-Q4_K_XL.gguf_file") == "Inkling-2-Mini-UD-Q4_K_XL.gguf"
+    assert gguf_manager.to_gguf_filename("main.gguf") == "main.gguf"
+
+    old_models_dir = gguf_manager.MODELS_DIR
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            root = Path(td) / "gguf"
+            gguf_manager.MODELS_DIR = root
+            bundle = root / "Inkling-2-Mini"
+            bundle.mkdir(parents=True)
+            # alphabetically-first small sidecar must not win as main
+            (bundle / "a-draft.gguf").write_bytes(b"x" * 10)
+            (bundle / "Inkling-2-Mini-UD-Q4_K_XL.gguf_file").write_bytes(b"x" * 1000)
+            (bundle / "mmproj-F16.gguf").write_bytes(b"x" * 100)
+
+            # flat legacy file with .gguf_file extension is accepted too
+            (root / "flat-model.gguf_file").write_bytes(b"x" * 50)
+
+            bundles = {b["id"]: b for b in gguf_manager.scan_bundles()}
+            ink = bundles["Inkling-2-Mini"]
+            assert Path(ink["main"]).name == "Inkling-2-Mini-UD-Q4_K_XL.gguf_file"
+            assert Path(ink["mmproj"]).name == "mmproj-F16.gguf"
+            assert ink["capabilities"] == ["text", "vision"] and ink["is_vision"] is True
+            assert "flat-model.gguf_file" in bundles
+            assert bundles["flat-model.gguf_file"]["capabilities"] == ["text"]
+        finally:
+            gguf_manager.MODELS_DIR = old_models_dir
+
+
+def test_classify_draft_arch_and_quant_type():
+    draft = classify_llama_error("llama_model_load: error loading model: unknown model architecture: 'dflash'")
+    assert "draft" in draft.lower() and "draft_model" in draft and "spec_type" in draft
+    assert "not a standalone chat model" in draft
+
+    arch = classify_llama_error("unknown model architecture: 'muse-glimmer'")
+    assert "muse-glimmer" in arch and "b13721" in arch and "inkling2_loop" in arch
+    assert "binary_path" in arch and "Mainline_Support" in arch and "PTQ1_0" in arch
+
+    qtype = classify_llama_error("llama_model_loader: unknown type 42 for tensor blk.0.attn_q.weight")
+    assert "tensor/quant type" in qtype and "binary_path" in qtype and "fork" in qtype
+
+    metal = classify_llama_error("ggml_metal_init: error: failed to create command queue\n"
+                                 "ggml_backend_alloc: failed to allocate buffer")
+    assert "Metal" in metal and "--device" in metal and "not enough memory" not in metal.lower()
+
+
+def test_runtime_manifest_matches_release():
+    import re
+    manifest = json.loads((Path(__file__).resolve().parents[3] / "scripts" / "llama-runtime.json").read_text())
+    release = manifest["release"]
+    assert re.fullmatch(r"b\d+", release), release
+    assert "macos-x64" not in manifest["assets"]  # upstream dropped Intel macOS builds
+    assert manifest["assets"]["macos-arm64"]["name"] == f"llama-{release}-bin-macos-arm64.tar.gz"
+    assert "linux-arm64-cuda13" in manifest["assets"]
+    for key, asset in manifest["assets"].items():
+        assert asset["name"].startswith(f"llama-{release}-"), (key, asset["name"])
+        assert re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]), (key, asset["sha256"])
+        cudart = asset.get("cudart")
+        if "linux" in key and "cuda" in key:
+            assert cudart, f"{key}: CUDA asset needs a cudart sibling (tarball has no libcudart)"
+        if cudart:
+            assert cudart["name"].startswith(f"cudart-llama-{release}-"), (key, cudart["name"])
+            assert re.fullmatch(r"[0-9a-f]{64}", cudart["sha256"]), (key, cudart["sha256"])
+
+
+def test_server_env_preloads_coregraphics_on_macos():
+    import os
+    import sys as _sys
+    from app.providers.local import llama_server as ls
+    old_platform, old_dyld = _sys.platform, os.environ.pop("DYLD_INSERT_LIBRARIES", None)
+    try:
+        _sys.platform = "darwin"
+        assert "CoreGraphics" in ls.server_env().get("DYLD_INSERT_LIBRARIES", "")
+        _sys.platform = "linux"
+        assert "DYLD_INSERT_LIBRARIES" not in ls.server_env()
+    finally:
+        _sys.platform = old_platform
+        if old_dyld is not None:
+            os.environ["DYLD_INSERT_LIBRARIES"] = old_dyld
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

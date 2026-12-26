@@ -102,7 +102,7 @@ LM-WebUI exposes a REST API on the backend server, WebSocket chat streaming, and
 | DELETE | `/api/models/vision/{model_name}` | Remove a vision bundle (`models/vision/<name>/`) |
 | GET/POST | `/api/models/gguf/config` | Read/update GGUF engine config |
 | GET | `/api/models/gguf/gpu` | GPU detection + acceleration status |
-| POST | `/api/models/gguf/gpu-install` | Rebuild llama-cpp with GPU |
+| POST | `/api/models/gguf/gpu-install` | Deprecated no-op — reports the managed llama-server binary (it ships GPU support) |
 
 ## MLX (Apple Silicon)
 

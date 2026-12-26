@@ -101,7 +101,9 @@ data = json.load(open(manifest))
 asset = data["assets"].get(key)
 if not asset:
     raise SystemExit(f"no pinned llama.cpp asset for {key}")
-print(data["release"], asset["name"], asset["sha256"])
+cudart = asset.get("cudart") or {}
+print(data["release"], asset["name"], asset["sha256"],
+      cudart.get("name", "-"), cudart.get("sha256", "-"))
 PY
 }
 
@@ -125,27 +127,27 @@ data = json.load(open(sys.argv[1]))
 if not data.get("release") or not data.get("assets"):
     raise SystemExit("invalid runtime manifest")
 for key, asset in data["assets"].items():
-    if not asset.get("name", "").startswith(f"llama-{data['release']}-"):
+    rel = data["release"]
+    if not asset.get("name", "").startswith(f"llama-{rel}-"):
         raise SystemExit(f"{key}: release mismatch")
     if not re.fullmatch(r"[0-9a-f]{64}", asset.get("sha256", "")):
         raise SystemExit(f"{key}: invalid sha256")
+    cudart = asset.get("cudart")
+    if cudart is not None:
+        if not cudart.get("name", "").startswith(f"cudart-llama-{rel}-"):
+            raise SystemExit(f"{key}: cudart release mismatch")
+        if not re.fullmatch(r"[0-9a-f]{64}", cudart.get("sha256", "")):
+            raise SystemExit(f"{key}: invalid cudart sha256")
 PY
 }
 
 ensure_llama_server() {
-  # llama-server is the multimodal (Vision) engine; ensure it's available.
-  if [ -x "$LMWEBUI_HOME/bin/llama-server" ]; then
-    export PATH="$LMWEBUI_HOME/bin:$PATH"
-    echo "   pinned llama-server: available"
-    return
-  fi
-  echo "   Installing llama-server..."
+  # llama-server is the text GGUF + Vision engine; ensure it's available.
   local bin_dir="$LMWEBUI_HOME/bin"
-  mkdir -p "$bin_dir"
-  local os="$(uname -s)" platform arch backend="cpu"
+  local os="$(uname -s)" platform arch backend=""
   local arch="$([ "$(uname -m)" = "arm64" ] || [ "$(uname -m)" = "aarch64" ] && echo arm64 || echo x64)"
   case "$os" in
-    Darwin) platform="macos"; backend="" ;;
+    Darwin) platform="macos" ;;
     Linux)
       if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
         echo "   musl-based Linux is not supported by the pinned glibc llama.cpp assets"
@@ -156,34 +158,88 @@ ensure_llama_server() {
   esac
   if [ "$platform" = "linux" ] && command -v nvidia-smi >/dev/null 2>&1; then
     local cuda_major="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9][0-9]*\)\..*/\1/p' | head -1)"
-    case "$cuda_major" in 12|13) backend="cuda$cuda_major" ;; esac
+    case "$cuda_major" in
+      12|13) backend="cuda$cuda_major" ;;
+      *) [ -n "$cuda_major" ] && echo "   CUDA $cuda_major has no pinned llama.cpp build; using CPU/Vulkan" ;;
+    esac
   fi
-  if [ "$platform" = "linux" ] && [ -z "$backend" ] && command -v vulkaninfo >/dev/null 2>&1 && vulkaninfo --summary >/dev/null 2>&1; then
-    backend="vulkan"
+  if [ "$platform" = "linux" ] && [ -z "$backend" ]; then
+    # vulkaninfo needs vulkan-tools; the ICD dir / libvulkan are common fallbacks.
+    if { command -v vulkaninfo >/dev/null 2>&1 && vulkaninfo --summary >/dev/null 2>&1; } ||
+       ls /usr/share/vulkan/icd.d/*.json >/dev/null 2>&1 ||
+       { command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so'; }; then
+      backend="vulkan"
+    fi
   fi
-  local release name sha key
+  # Linux keys always carry a backend; macOS keys don't ("macos-arm64", not "macos-arm64-cpu").
+  if [ "$platform" = "linux" ] && [ -z "$backend" ]; then backend="cpu"; fi
+  local release name sha cudart_name cudart_sha key pinned
   key="$platform-$arch${backend:+-$backend}"
-  read -r release name sha <<<"$(llama_runtime_asset "$key")"
-  local url="https://github.com/ggml-org/llama.cpp/releases/download/$release/$name"
-  local archive="$(mktemp /tmp/lmwebui-llama.XXXXXX.tar.gz)"
-  if curl -fsSL -o "$archive" "$url" 2>/dev/null && verify_sha256 "$sha" "$archive" && tar -xzf "$archive" -C "$bin_dir" 2>/dev/null; then
-    local src="$(find "$bin_dir" -type f -name llama-server | head -1)"
+  if pinned="$(llama_runtime_asset "$key" 2>/dev/null)"; then
+    read -r release name sha cudart_name cudart_sha <<<"$pinned"
+  else
+    if [ -x "$bin_dir/llama-server" ]; then
+      export PATH="$bin_dir:$PATH"
+      echo "   no pinned llama-server for $key; keeping existing binary"
+      return
+    fi
+    echo "   ⚠️ no pinned llama-server for $key — continuing without one."
+    echo "      Install llama.cpp later (https://github.com/ggml-org/llama.cpp/releases, or brew install llama.cpp on macOS) or set LLAMA_SERVER_BIN."
+    return
+  fi
+  if [ -x "$bin_dir/llama-server" ]; then
+    # Refresh when the pinned release moves on — older binaries lack newer model architectures.
+    local cur
+    cur="$("$bin_dir/llama-server" --version 2>&1 | head -1)"
+    if echo "$cur" | grep -qE "(^|[^0-9])${release#b}([^0-9]|$)"; then
+      export PATH="$bin_dir:$PATH"
+      echo "   pinned llama-server: available ($release)"
+      return
+    fi
+    echo "   Updating llama-server to $release..."
+  else
+    echo "   Installing llama-server..."
+  fi
+  mkdir -p "$bin_dir"
+  local base="https://github.com/ggml-org/llama.cpp/releases/download/$release"
+  local work="$(mktemp -d /tmp/lmwebui-llama.XXXXXX)"
+  local unpack="$(mktemp -d /tmp/lmwebui-llama-unpack.XXXXXX)"
+  local ok=""
+  if curl -fsSL -o "$work/$name" "$base/$name" 2>/dev/null && verify_sha256 "$sha" "$work/$name" && tar -xzf "$work/$name" -C "$unpack" 2>/dev/null; then
+    ok=1
+    # CUDA builds ship libggml-cuda.so without the CUDA runtime — fetch the sibling cudart archive.
+    if [ "$cudart_name" != "-" ]; then
+      if ! { curl -fsSL -o "$work/$cudart_name" "$base/$cudart_name" 2>/dev/null && \
+             verify_sha256 "$cudart_sha" "$work/$cudart_name" && \
+             tar -xzf "$work/$cudart_name" -C "$unpack" 2>/dev/null; }; then
+        ok=""
+      fi
+    fi
+  fi
+  if [ -n "$ok" ]; then
+    # Unpack into a temp dir so a pre-existing $bin_dir/llama-server is never picked as src.
+    local src="$(find "$unpack" -type f -name llama-server | head -1)"
     if [ -n "$src" ]; then
       local src_dir="$(dirname "$src")"
       cp "$src_dir/"* "$bin_dir/" 2>/dev/null
-      rm -rf "$src_dir"
+      find "$unpack" -type f \( -name 'libcudart*' -o -name 'libcublas*' \) -exec cp {} "$bin_dir/" \; 2>/dev/null || true
       chmod +x "$bin_dir/llama-server"
+      rm -rf "$unpack" "$work"
       export PATH="$bin_dir:$PATH"
       { echo ""; echo '# llama.cpp (LM-WebUI)'; echo "export PATH=\"$bin_dir:\$PATH\""; } >> "$HOME/.bashrc" 2>/dev/null
       [ -f "$HOME/.zshrc" ] && echo "export PATH=\"$bin_dir:\$PATH\"" >> "$HOME/.zshrc"
       if command -v llama-server &>/dev/null; then
-        rm -f "$archive"
         echo "   llama-server installed to $bin_dir"
         return
       fi
     fi
   fi
-  rm -f "$archive"
+  rm -rf "$unpack" "$work"
+  if [ -x "$bin_dir/llama-server" ]; then
+    export PATH="$bin_dir:$PATH"
+    echo "   ⚠️ could not update pinned llama.cpp $release/$name; keeping existing llama-server"
+    return
+  fi
   echo "   ⚠️ Could not install llama-server automatically — Vision needs it. Install llama.cpp from releases."
   return 1
 }
@@ -278,6 +334,9 @@ $service_user_line
 WorkingDirectory=$LMWEBUI_HOME/backend
 Environment=LMWEBUI_HOME=$LMWEBUI_HOME
 Environment=LMWEBUI_BASE_DIR=$LMWEBUI_HOME
+# The user's live config lives at $LMWEBUI_HOME/config.yaml; without this the service reads the
+# shipped backend/config.yaml instead and edits (gguf.models, etc.) never reach it.
+Environment=CONFIG_PATH=$LMWEBUI_HOME/config.yaml
 Environment=PATH=$LMWEBUI_HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=$LMWEBUI_HOME/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 7070
 Restart=on-failure
@@ -310,7 +369,7 @@ SERVICEEOF
 <key>Label</key><string>com.lmwebui.server</string>
 <key>ProgramArguments</key><array><string>$LMWEBUI_HOME/.venv/bin/python</string><string>-m</string><string>uvicorn</string><string>app.main:app</string><string>--host</string><string>0.0.0.0</string><string>--port</string><string>7070</string></array>
 <key>WorkingDirectory</key><string>$LMWEBUI_HOME/backend</string>
-<key>EnvironmentVariables</key><dict><key>LMWEBUI_HOME</key><string>$LMWEBUI_HOME</string><key>LMWEBUI_BASE_DIR</key><string>$LMWEBUI_HOME</string><key>PATH</key><string>$LMWEBUI_HOME/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>EnvironmentVariables</key><dict><key>LMWEBUI_HOME</key><string>$LMWEBUI_HOME</string><key>LMWEBUI_BASE_DIR</key><string>$LMWEBUI_HOME</string><key>CONFIG_PATH</key><string>$LMWEBUI_HOME/config.yaml</string><key>PATH</key><string>$LMWEBUI_HOME/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 <key>StandardOutPath</key><string>$LMWEBUI_HOME/logs/stdout.log</string>
 <key>StandardErrorPath</key><string>$LMWEBUI_HOME/logs/stderr.log</string>
@@ -341,6 +400,9 @@ __install_tree() {
     cp "$src/config.yaml" "$tpl"
     rm -f "$src/config.yaml"
   fi
+  # The tarball also carries backend/config.yaml (cp -r backend); it is a stale duplicate that the
+  # service used to read instead of the live config. Drop it so only $LMWEBUI_HOME/config.yaml exists.
+  rm -f "$src/backend/config.yaml"
 
   # 1b. Same trick for the CLI, for a sharper reason: this script IS the one running. `cp` truncates
   #     its destination in place, so a bulk copy over $LMWEBUI_HOME/lmwebui would rewrite the very
@@ -678,10 +740,9 @@ except Exception:
       echo "❌ Required llama.cpp runtime could not be installed."
       _restart_on_fail 1
     fi
-    if ! check_gguf_runtime; then
-      echo "❌ llama.cpp runtime verification failed."
-      _restart_on_fail 1
-    fi
+    # No pinned asset (Intel macOS) or offline download still lets the app update; GGUF/Vision
+    # degrade until llama-server is provided.
+    check_gguf_runtime || echo "   ⚠️ llama.cpp runtime incomplete — GGUF/Vision need llama-server (set LLAMA_SERVER_BIN or install llama.cpp)."
     ensure_mlx || true
     echo "   Refreshing service unit..."
     reinstall_service

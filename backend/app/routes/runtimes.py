@@ -231,20 +231,30 @@ async def get_mlx_status(_: dict = Depends(require_permission("runtime.view"))):
     }
 
 
+def _resolved_server_bin() -> str:
+    """Managed llama-server path (same resolution as the GGUF/Vision providers), or ''."""
+    from app.core.config_manager import get_config
+    from app.providers.local.llama_server import resolve_server_bin
+    try:
+        return resolve_server_bin(configured=get_config().gguf.server_bin)
+    except Exception:
+        return ""
+
+
 @router.get("/vision/status")
 async def get_vision_status(_: dict = Depends(require_permission("runtime.view"))):
     """Vision runtime status — installed bundles, llama-server availability, running state."""
-    import shutil
     from app.services.gguf_manager import scan_vision_models
     from app.runtime.vision_runtime import vision_runtime
 
     bundles = scan_vision_models()
+    server_available = bool(_resolved_server_bin())
     return {
         "runtime": "vision",
-        "available": bool(bundles) and all(b.get("mmproj") for b in bundles) and shutil.which("llama-server") is not None,
+        "available": bool(bundles) and all(b.get("mmproj") for b in bundles) and server_available,
         "bundles": bundles,
         "bundle_count": len(bundles),
-        "llama_server_available": shutil.which("llama-server") is not None,
+        "llama_server_available": server_available,
         "running": vision_runtime.running,
         "port": vision_runtime._port,
     }
@@ -254,28 +264,23 @@ async def get_vision_status(_: dict = Depends(require_permission("runtime.view")
 async def get_gguf_runtime_health(_: dict = Depends(require_permission("runtime.view"))):
     """GGUF runtime executables + version + API reachability (prompt8 validation)."""
     import shutil
-    import subprocess
+    from app.providers.local.llama_server import server_version
+
+    server_bin = _resolved_server_bin()
 
     def _have(bin_name: str) -> bool:
         return shutil.which(bin_name) is not None
 
-    def _version(bin_name: str) -> str:
-        try:
-            out = subprocess.run(
-                [bin_name, "--version"], capture_output=True, text=True, timeout=5
-            )
-            return (out.stdout or out.stderr or "").strip().splitlines()[:1]
-        except Exception:
-            return []
-
+    version = server_version(server_bin) if server_bin else ""
     return {
         "runtime": "gguf",
         "executables": {
-            "llama_server": _have("llama-server"),
+            "llama_server": bool(server_bin),
             "llama_cli": _have("llama-cli"),
             "llama_bench": _have("llama-bench"),
             "llama_quantize": _have("llama-quantize"),
         },
-        "version": _version("llama-server"),
+        "binary_path": server_bin,
+        "version": [version] if version else [],
         "api_reachable": False,  # llama-server /health when running; see vision_runtime
     }

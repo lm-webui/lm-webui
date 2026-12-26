@@ -141,59 +141,31 @@ class RuntimeDetector:
 
         detection_method = config.get("type", "")
 
-        if detection_method == "python_package":
-            self._detect_package(config, result)
-        elif detection_method == "command":
+        if detection_method == "command":
             self._detect_command(config, result)
 
         return result
 
     def _detect_command(self, config: Dict, result: Dict) -> None:
         """Detect a runtime installed as a CLI binary (GGUF -> llama-server)."""
-        from app.providers.local.llama_server import resolve_server_bin
+        from app.providers.local.llama_server import resolve_server_bin, server_version
         try:
             path = resolve_server_bin()
             result["installed"] = True
             result["status"] = "available"
             result["binary_path"] = path
+            result["version"] = server_version(path) or None
         except Exception:
             return
         self._count_gguf_models(config, result)
 
     def _count_gguf_models(self, config: Dict, result: Dict) -> None:
         if result["installed"] and config.get("models_dir"):
-            from app.core.config_manager import get_models_dir
-            models_dir = str(get_models_dir() / "gguf")
-            if os.path.exists(models_dir):
-                gguf_files = [
-                    f for f in os.listdir(models_dir)
-                    if f.endswith(".gguf") and os.path.isfile(os.path.join(models_dir, f))
-                ]
-                result["models_count"] = len(gguf_files)
-
-    def _detect_package(self, config: Dict, result: Dict) -> None:
-        """Detect Python package runtime (GGUF in-container)."""
-        packages = config.get("packages", [])
-
-        for pkg in packages:
+            from app.services.gguf_manager import scan_bundles
             try:
-                __import__(pkg.replace("-", "_"))
-                result["installed"] = True
-                result["status"] = "available"
-
-                try:
-                    import importlib.metadata
-                    version = importlib.metadata.version(pkg)
-                    result["version"] = version
-                except Exception:
-                    pass
-
-                break
-            except ImportError:
-                continue
-
-        # Count GGUF models in models directory
-        self._count_gguf_models(config, result)
+                result["models_count"] = len(scan_bundles())
+            except Exception:
+                result["models_count"] = 0
 
     async def detect_external_all(self) -> Dict[str, Dict]:
         """
@@ -298,7 +270,10 @@ class RuntimeDetector:
         """Get detection info including install hints."""
         config = self.RUNTIME_CONFIGS.get(runtime_type, {})
         hints = {
-            RuntimeType.GGUF: "Bundled in-container — always available",
+            RuntimeType.GGUF: (
+                "Managed llama-server binary — installed at ~/.lmwebui/bin by install/update, "
+                "or set LLAMA_SERVER_BIN to an existing llama.cpp build."
+            ),
             RuntimeType.MLX: (
                 "Install on macOS host:\n"
                 "  pip install mlx mlx-lm mlx-optiq\n"

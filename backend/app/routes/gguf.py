@@ -11,7 +11,10 @@ from pathlib import Path
 
 from app.services.gguf_resolver import gguf_resolver
 from app.services.gguf_downloader import gguf_downloader
-from app.services.gguf_manager import list_local_models, delete_local_model, validate_gguf_file, get_model_metadata
+from app.services.gguf_manager import (
+    list_local_models, delete_local_model, validate_gguf_file, get_model_metadata,
+    is_gguf_filename, to_gguf_filename,
+)
 from app.hardware.detection import check_gguf_compatibility
 from app.security.auth.dependencies import get_current_user, require_permission
 from app.core.error_handlers import safe_path
@@ -115,10 +118,11 @@ async def start_gguf_download(download_request: dict, _: dict = Depends(require_
             from urllib.parse import urlparse
             parsed_url = urlparse(file_url)
             filename = Path(parsed_url.path).name
-            if not filename.endswith('.gguf'):
+            if not is_gguf_filename(filename):
                 filename = f"model_{filename}.gguf"
 
-        # Validate filename
+        # `.gguf_file` (HF repos that stash files) is stored as `.gguf`
+        filename = to_gguf_filename(filename)
         if not filename.endswith('.gguf'):
             raise HTTPException(status_code=400, detail="Filename must end with .gguf")
 
@@ -183,6 +187,7 @@ async def start_gguf_bundle(download_request: dict, _: dict = Depends(require_pe
             filename = (f.get("filename") or "").strip()
             if not url or not filename:
                 raise HTTPException(status_code=400, detail="Each file needs file_url and filename")
+            filename = to_gguf_filename(filename)
             if not filename.endswith(".gguf"):
                 raise HTTPException(status_code=400, detail="Filename must end with .gguf")
             entries.append({
@@ -305,6 +310,7 @@ async def delete_gguf_model(model_name: str, _: dict = Depends(require_permissio
     """
     try:
         # Validate model name
+        model_name = to_gguf_filename(model_name)
         if not model_name.endswith('.gguf'):
             model_name = f"{model_name}.gguf"
         
@@ -335,19 +341,20 @@ async def upload_gguf_model(file: UploadFile = File(...), _: dict = Depends(requ
     }
     """
     try:
-        # Validate file type
-        if not file.filename or not file.filename.endswith('.gguf'):
+        # Validate file type (`.gguf_file` is stored as `.gguf`)
+        if not file.filename or not is_gguf_filename(file.filename):
             raise HTTPException(status_code=400, detail="Only .gguf files are allowed")
-        
+        stored_name = to_gguf_filename(Path(file.filename).name)
+
         # Define upload directory
         upload_dir = Path(__file__).parent.parent.parent / "models"
         upload_dir.mkdir(exist_ok=True)
-        
-        file_path = upload_dir / file.filename
-        
+
+        file_path = upload_dir / stored_name
+
         # Check if file already exists
         if file_path.exists():
-            raise HTTPException(status_code=400, detail=f"File {file.filename} already exists")
+            raise HTTPException(status_code=400, detail=f"File {stored_name} already exists")
         
         # Save uploaded file
         with open(file_path, "wb") as buffer:
@@ -367,7 +374,7 @@ async def upload_gguf_model(file: UploadFile = File(...), _: dict = Depends(requ
         
         return {
             "status": "success",
-            "filename": file.filename,
+            "filename": stored_name,
             "size": file_size,
             "human_size": gguf_resolver._format_file_size(file_size),
             "message": "File uploaded successfully"
@@ -401,6 +408,7 @@ async def check_model_compatibility(model_name: str, _: dict = Depends(require_p
     """
     try:
         # Validate model name
+        model_name = to_gguf_filename(model_name)
         if not model_name.endswith('.gguf'):
             model_name = f"{model_name}.gguf"
         
@@ -472,18 +480,27 @@ async def set_gguf_config(
 
 @router.get("/gguf/gpu")
 async def get_gguf_gpu(_: dict = Depends(require_permission("models.read"))):
-    """Return detected GPU + whether llama-cpp is already GPU-accelerated."""
+    """Return detected GPU + managed llama-server binary + whether GPU layers are enabled."""
     from app.hardware.detection import detect_gpu_cli
+    from app.core.config_manager import get_config
     from app.providers.local.gguf import get_gguf_provider
+    from app.providers.local.llama_server import resolve_server_bin
 
     gpu = detect_gpu_cli()
     cfg = get_gguf_provider().get_config()
     gpu_layers = cfg.get("n_gpu_layers", 0)
+    try:
+        server_bin = resolve_server_bin(configured=get_config().gguf.server_bin)
+    except Exception:
+        server_bin = ""
     return {
         "gpu": gpu,
         "has_gpu": gpu is not None,
         "vram_gb": (gpu or {}).get("vram_gb", 0),
-        "gpu_accelerated": gpu is not None and gpu_layers < 0,
+        "server_bin": server_bin,
+        # The llama-server binary ships GPU support; this just reflects whether GPU layers are on
+        # and a runnable binary exists.
+        "gpu_accelerated": bool(server_bin) and gpu is not None and gpu_layers < 0,
     }
 
 
@@ -491,8 +508,7 @@ async def get_gguf_gpu(_: dict = Depends(require_permission("models.read"))):
 async def install_gguf_gpu(_: dict = Depends(require_permission("models.install"))):
     """Deprecated: text GGUF runs on the llama-server binary (GPU support ships with it).
 
-    Reports whether a usable llama-server is resolvable instead of rebuilding
-    llama-cpp-python. Kept so existing UI/clients don't break.
+    Reports whether a usable llama-server is resolvable. Kept so existing UI/clients don't break.
     """
     from app.runtime.installer import get_runtime_installer
     return get_runtime_installer().install_gguf_gpu()

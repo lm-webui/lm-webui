@@ -253,6 +253,16 @@ class ConfigManager:
     def _load_yaml_config(self) -> Dict[str, Any]:
         """Load configuration from YAML file"""
         config_path = os.getenv("CONFIG_PATH", "config.yaml")
+        # The service runs with cwd=backend/; the user's live config lives at $LMWEBUI_HOME/config.yaml.
+        # Fall back there when the cwd-relative default doesn't exist (older service units had no CONFIG_PATH).
+        if config_path == "config.yaml" and not os.path.isfile(config_path):
+            for cand in (
+                os.path.join(os.getenv("LMWEBUI_HOME", ""), "config.yaml"),
+                os.path.join("..", "config.yaml"),
+            ):
+                if cand != "config.yaml" and os.path.isfile(cand):
+                    config_path = cand
+                    break
         
         if not os.path.exists(config_path):
             logger.debug(f"Configuration file not found at {config_path}, using defaults")

@@ -297,7 +297,8 @@ def get_hardware_status() -> Dict:
 
 def detect_gpu_cli() -> Optional[Dict]:
     """Lightweight GPU detection without torch (CLI-based).
-    Returns None if no discrete GPU found. Used by GGUF GPU acceleration install."""
+    Returns None if no discrete GPU found. Used for llama-server backend display and
+    ComfyUI hardware routing."""
     import subprocess
     import platform
     # NVIDIA
@@ -315,16 +316,14 @@ def detect_gpu_cli() -> Optional[Dict]:
                     vram_gb = int(parts[1].strip().split()[0]) / 1024  # MiB → GB
                 except Exception:
                     vram_gb = 0
-            return {"backend": "cuda", "device": name, "vendor": "nvidia",
-                    "flags": "-DGGML_CUDA=on", "vram_gb": vram_gb}
+            return {"backend": "cuda", "device": name, "vendor": "nvidia", "vram_gb": vram_gb}
     except Exception:
         pass
     # AMD ROCm
     try:
         out = subprocess.run(["rocminfo"], capture_output=True, text=True, timeout=5).stdout
         if "Agent" in out:
-            return {"backend": "rocm", "device": "AMD GPU", "vendor": "amd",
-                    "flags": "-DGGML_HIPBLAS=on", "vram_gb": 0}
+            return {"backend": "rocm", "device": "AMD GPU", "vendor": "amd", "vram_gb": 0}
     except Exception:
         pass
     # Apple Silicon Metal — estimate from system RAM
@@ -334,19 +333,16 @@ def detect_gpu_cli() -> Optional[Dict]:
             vram_gb = int(psutil.virtual_memory().total / (1024**3) * 0.75)
         except Exception:
             vram_gb = 0
-        return {"backend": "metal", "device": "Apple Silicon", "vendor": "apple",
-                "flags": "-DGGML_METAL=on", "vram_gb": vram_gb}
+        return {"backend": "metal", "device": "Apple Silicon", "vendor": "apple", "vram_gb": vram_gb}
     # Intel / AMD via lspci (Linux)
     try:
         out = subprocess.run(["lspci"], capture_output=True, text=True, timeout=5).stdout
         for line in out.splitlines():
             if "VGA" in line or "3D" in line:
                 if "Intel" in line:
-                    return {"backend": "sycl", "device": "Intel GPU", "vendor": "intel",
-                            "flags": "-DGGML_SYCL=on", "vram_gb": 0}
+                    return {"backend": "sycl", "device": "Intel GPU", "vendor": "intel", "vram_gb": 0}
                 if "AMD/ATI" in line or "AMD" in line:
-                    return {"backend": "rocm", "device": "AMD GPU", "vendor": "amd",
-                            "flags": "-DGGML_HIPBLAS=on", "vram_gb": 0}
+                    return {"backend": "rocm", "device": "AMD GPU", "vendor": "amd", "vram_gb": 0}
     except Exception:
         pass
     return None

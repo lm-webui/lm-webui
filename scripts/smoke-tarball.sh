@@ -52,6 +52,12 @@ for asset in data["assets"].values():
         raise SystemExit(1)
     if not re.fullmatch(r"[0-9a-f]{64}", asset.get("sha256", "")):
         raise SystemExit(1)
+    cudart = asset.get("cudart")
+    if cudart is not None:
+        if not cudart.get("name", "").startswith(f"cudart-llama-{data['release']}-"):
+            raise SystemExit(1)
+        if not re.fullmatch(r"[0-9a-f]{64}", cudart.get("sha256", "")):
+            raise SystemExit(1)
 PY
 pass "runtime manifest is valid"
 [ -f "$tree/backend/app/main.py" ] || fail "backend source missing"
@@ -106,6 +112,8 @@ pass "application tree installed"
 pass "template consumed"
 [ ! -e "$home/app" ] && [ ! -e "$home/core" ] || fail "stale compiled layout survived"
 pass "stale compiled layout cleared"
+[ ! -e "$home/backend/config.yaml" ] || fail "stale backend/config.yaml shipped alongside live config"
+pass "no duplicate backend config.yaml"
 
 # The config the install ships must never leak the template's un-substituted home.
 grep -qF '~/.lmwebui' "$home/config.yaml" && fail "config.yaml has an un-substituted ~/.lmwebui" || true

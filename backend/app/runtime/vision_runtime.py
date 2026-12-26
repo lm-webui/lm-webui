@@ -11,7 +11,6 @@ vision provider calls. Graceful if the binary or bundle is unavailable.
 """
 import logging
 import os
-import shutil
 import subprocess
 import asyncio
 from pathlib import Path
@@ -119,9 +118,14 @@ class VisionRuntime:
                 self.last_error = f"no vision bundle found for model {self.model!r}"
                 logger.warning(self.last_error)
                 return False
-            server_bin = shutil.which("llama-server")
-            if not server_bin:
-                self.last_error = "llama-server binary not found on PATH"
+            # Same binary resolution + child env as the text GGUF provider (LLAMA_SERVER_BIN,
+            # gguf.server_bin, $LMWEBUI_HOME/bin, macOS-14 CoreGraphics preload).
+            from app.core.config_manager import get_config
+            from app.providers.local.llama_server import resolve_server_bin, server_env
+            try:
+                server_bin = resolve_server_bin(configured=get_config().gguf.server_bin)
+            except Exception as e:
+                self.last_error = str(e)
                 logger.warning(self.last_error)
                 return False
             # Capture llama-server stderr for diagnosis (failures surface in the log).
@@ -148,6 +152,7 @@ class VisionRuntime:
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=self._stderr,
+                env=server_env(),
             )
             # Wait for the health endpoint; exit early if the process dies.
             for _ in range(60):

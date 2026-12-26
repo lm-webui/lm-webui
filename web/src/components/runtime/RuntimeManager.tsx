@@ -95,7 +95,6 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
   const [comfyDownloading, setComfyDownloading] = useState<string | null>(null);
   const [applyingConfig, setApplyingConfig] = useState(false);
   const [gpuInfo, setGpuInfo] = useState<any>(null);
-  const [installingGpu, setInstallingGpu] = useState(false);
   const [ggufConfig, setGgufConfig] = useState({
     n_ctx: 8192,
     n_gpu_layers: -1,
@@ -253,19 +252,6 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
       setGpuInfo(data);
     } catch (error) {
       console.error("Failed to fetch GPU info:", error);
-    }
-  };
-
-  const installGpuAcceleration = async () => {
-    setInstallingGpu(true);
-    try {
-      await authFetch("/api/models/gguf/gpu-install", { method: "POST" });
-      toast.success("GPU acceleration installed. Restart to take effect.");
-      await fetchGpuInfo();
-    } catch (error: any) {
-      toast.error(error.message || "GPU acceleration install failed");
-    } finally {
-      setInstallingGpu(false);
     }
   };
 
@@ -594,9 +580,6 @@ export default function RuntimeManager({ open, onOpenChange, onModelLoad, inline
             applyingConfig={applyingConfig}
             applyGgufConfig={applyGgufConfig}
             gpuInfo={gpuInfo}
-            installingGpu={installingGpu}
-            installGpuAcceleration={installGpuAcceleration}
-            ggufRuntime={ggufRuntime}
             ggufReady={ggufReady}
             ggufBackend={ggufBackend}
             llamaServerPresent={llamaServerPresent}
