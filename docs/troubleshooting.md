@@ -86,16 +86,25 @@ update. So a stale UI is no longer a build problem — check, in order:
 - The server URL must start with `http://` or `https://` and point to a localhost or private IP — the Settings page validates this.
 - Make sure the local server is actually running and reachable at that URL before saving/testing.
 
-## Where to look
+## Retrieval (RAG) and OCR
 
-- **Logs:** `lm-webui logs` — macOS `~/.lmwebui/logs/stdout.log` and `~/.lmwebui/logs/stderr.log`; Linux `journalctl -u lmwebui -f`. uvicorn and the app's logging both write to **stderr**, so read `stderr.log` when a startup fails.
-- **Data:** `~/.lmwebui/data/` (preserved across updates).
-- **Models:** `~/.lmwebui/models/`.
-- **Status:** `lm-webui status`.
-# Local runtime queues and model switching
+- **First upload or query is slow right after startup.** Prewarm is still loading granite and FlashRank, or downloading SigLIP2 (~477 MB once). Startup logs show the steps; a failed step logs `RAG prewarm: … skipped` without blocking the app. Set `LMWEBUI_RAG_PREWARM=0` to skip prewarm entirely.
+- **Image search returns nothing, text answers still work.** SigLIP2 isn't downloaded yet (typical offline). Queries skip image search and answer from granite text search instead of blocking on the download. Check `/api/system/info` → `rag_multimodal.cached`.
+- **OCR.** Nothing to install or download — RapidOCR ships with the app and handles images and scanned PDFs.
+- **Audio isn't transcribed.** Enable `rag.multimodal.audio` with an ASR provider (`faster_whisper` or `openai_whisper`) in `config.yaml`. The ASR model downloads on first use.
+
+## Local runtime queues and model switching
 
 Local GGUF and MLX generations are admitted through a bounded queue. If the queue is full, wait for an active generation to finish or lower request concurrency. The defaults are one active generation and eight queued generations; tune them with `LMWEBUI_LOCAL_MAX_ACTIVE` and `LMWEBUI_LOCAL_MAX_QUEUE` in the backend environment.
 
 Changing local runtime settings unloads the resident model. The next request reloads it with the new configuration. MLX inference runs inside the backend process, so no separate `mlx_lm.server` process is required.
 
 If an agent stops before completing a tool call, check the tool-call limit, duplicate-call detection, timeout, and output budget reported in the run error.
+
+## Where to look
+
+- **Logs:** `lm-webui logs` — macOS `~/.lmwebui/logs/stdout.log` and `~/.lmwebui/logs/stderr.log`; Linux `journalctl -u lmwebui -f`. uvicorn and the app's logging both write to **stderr**, so read `stderr.log` when a startup fails.
+- **Data:** `~/.lmwebui/data/` (preserved across updates).
+- **Retrieval caches:** `~/.lmwebui/data/cache/` (`fastembed`, `flashrank`, `siglip2`).
+- **Models:** `~/.lmwebui/models/`.
+- **Status:** `lm-webui status`; for GGUF/Vision runtime health use `lm-webui runtime`.

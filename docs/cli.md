@@ -16,7 +16,10 @@ lm-webui restart     # Restart the service (same output as start)
 lm-webui status      # Show health (checks GET /api/health) + the URL to open
 lm-webui open        # Open the dashboard in this machine's browser
 lm-webui logs        # Follow service logs
+lm-webui runtime     # Show GGUF / llama-server / Vision runtime health
+lm-webui version     # Show the installed version (queries /api/health)
 lm-webui update      # Download the latest release, install it, restart (preserves data)
+lm-webui rebuild [dir] # Build and install from a local source checkout (needs npm)
 ```
 
 `update` installs the latest release tarball and restarts the service. The frontend ships prebuilt

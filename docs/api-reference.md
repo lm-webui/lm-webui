@@ -13,9 +13,10 @@ LM-WebUI exposes a REST API on the backend server, WebSocket chat streaming, and
 
 ## Streaming
 
-- **`/ws`** — Chat streaming and cancellation. Send a chat message as JSON to receive assistant tokens incrementally; a cancel message aborts the in-flight response.
-- **`POST /api/chat/stream`** — Chat streaming over Server-Sent Events. Events include status, sources, tokens, generation metadata, errors, and completion.
-- Agent streams use the same SSE pattern and may emit status, output, prompt, tool, tool-result, run, error, and complete events. Tool calls are bounded per turn and tool output is truncated to the configured budget.
+- **`POST /api/chat/stream`** — Chat streaming over Server-Sent Events. Events include status, sources, tokens, generation metadata, errors, and completion. Aborting the request cancels the generation.
+- Agent streams use the same SSE pattern (`POST /api/agents/{agent}/chat/stream`) and may emit status, output, prompt, tool, tool-result, run, error, and complete events. Tool calls are bounded per turn and tool output is truncated to the configured budget.
+- **`WS /api/agents/{agent}/terminal/{sid}`** — Interactive terminal for an agent session.
+- `/ws/health` and `/ws/capabilities` are authenticated metadata endpoints describing the WebSocket layer.
 
 ## Auth
 
@@ -58,7 +59,7 @@ LM-WebUI exposes a REST API on the backend server, WebSocket chat streaming, and
 | GET | `/api/settings/themes` | Available themes |
 | GET | `/api/settings/languages` | Available languages |
 | GET | `/api/system/health` | Service health |
-| GET | `/api/system/info` | Runtime/version info |
+| GET | `/api/system/info` | Runtime/version info, including `rag_multimodal` status (available, backend, model, cached) |
 | GET | `/api/system/stats` | System stats |
 
 ## Conversation History & Context
@@ -92,6 +93,7 @@ LM-WebUI exposes a REST API on the backend server, WebSocket chat streaming, and
 |---|---|---|
 | POST | `/api/models/resolve` | Resolve a HuggingFace GGUF repo |
 | POST | `/api/models/download` | Start a GGUF download (single-flight queue; returns `task_id`) |
+| POST | `/api/models/download/bundle` | Start a model bundle download (main GGUF + companion files) |
 | GET | `/api/models/download/status/{task_id}` | Download task progress |
 | WS | `/api/models/download-ws/{task_id}` | Download progress over WebSocket |
 | GET | `/api/models/downloads` | List active/queued download tasks (background resync) |
@@ -173,6 +175,45 @@ LM-WebUI exposes a REST API on the backend server, WebSocket chat streaming, and
 | POST | `/api/artifacts/from-conversation` | Generate a document from a conversation |
 | GET/POST | `/api/tokens` | List / create API tokens |
 | DELETE | `/api/tokens/{token_id}` | Revoke a token |
+
+## Agent Hub
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/agents` | List host CLI agents and install status |
+| GET | `/api/agents/{agent}/profile` | Agent profile |
+| POST | `/api/agents/{agent}/install` | Install the agent CLI |
+| GET/POST | `/api/agents/{agent}/sessions` | List / create agent sessions |
+| GET/DELETE | `/api/agents/{agent}/sessions/{sid}` | Read / delete a session |
+| POST | `/api/agents/{agent}/sessions/{sid}/compact` | Compact the session transcript |
+| GET | `/api/agents/{agent}/runs` | Run history |
+| GET | `/api/agents/{agent}/usage` | Token/cost estimates |
+| GET/PUT | `/api/agents/{agent}/files` | Read / write agent config, `skill.md`, `memory.md` |
+| POST | `/api/agents/{agent}/chat/stream` | Chat stream (SSE) |
+| POST | `/api/agents/{agent}/answer` | Answer a pending prompt |
+| POST | `/api/agents/{agent}/auto-approve` | Toggle tool auto-approval |
+| WS | `/api/agents/{agent}/terminal/{sid}` | Interactive terminal |
+
+## ComfyUI
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/comfyui/presets` | Workflow presets |
+| GET | `/api/comfyui/checkpoints` | List checkpoints |
+| POST | `/api/comfyui/checkpoints/upload` | Upload a checkpoint |
+| DELETE | `/api/comfyui/checkpoints/{filename}` | Delete a checkpoint |
+| POST | `/api/comfyui/download` | Start a model download |
+| POST | `/api/comfyui/download/{task_id}/cancel` | Cancel a download |
+
+## Organizations
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET/POST | `/api/orgs` | List / create organizations |
+| DELETE | `/api/orgs/{org_id}` | Delete an organization |
+| GET | `/api/orgs/{org_id}/members` | List members |
+| POST | `/api/orgs/{org_id}/invite` | Invite a member |
+| DELETE | `/api/orgs/{org_id}/members/{user_id}` | Remove a member |
 
 ## Admin & Usage
 

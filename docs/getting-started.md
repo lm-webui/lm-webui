@@ -19,10 +19,10 @@ curl -fsSL https://lmwebui.com/install.sh | bash
 
 This will:
 
-- Check for Python 3.10+ and git
-- Clone the repository to `~/.lmwebui/`
-- Create Python virtual environment and install dependencies
-- Build the frontend (requires Node.js, skips if not found)
+- Check for Python 3.10+ (installs `uv` if available to manage Python)
+- Download the latest release tarball to `~/.lmwebui/` (the frontend ships prebuilt, so Node.js isn't needed)
+- Install Python dependencies
+- Install a pinned `llama-server` binary for GGUF chat and Vision
 - Install systemd (Linux) or launchd (macOS) service
 - Start the service on port 7070
 
@@ -92,8 +92,8 @@ If you want to use cloud-based AI models:
 - **Search mode**: Toggle web search from the composer's tools menu
 - **Image mode**: Switch the composer to image generation
 - **Coding mode**: Enable a programming-oriented assistant for code prompts
-- **Use RAG**: Enable "Use Context" for retrieval-augmented responses
-- **Download GGUF models**: Go to the Models section to download local models
+- **Use RAG**: Just attach a document or image and ask about it — retrieval kicks in automatically when the question needs your files
+- **Download GGUF models**: Go to Runtime Manager → GGUF to download local models
 
 ## Basic Configuration
 
@@ -120,42 +120,22 @@ It defaults to `http://localhost:5177,http://localhost:7070`; add your deployed 
 
 ```yaml
 environment:
-  - GGUF_N_CTX=4096          # Context window: 1024–32768
-  - GGUF_N_GPU_LAYERS=-1     # GPU layers: -1=all, 0=CPU, N=first N layers
-  - GGUF_FLASH_ATTN=1        # Flash attention: 1=on (faster), 0=off
+  - GGUF_N_CTX=8192          # Context window (default 8192; Docker compose pins 4096)
+  - GGUF_N_GPU_LAYERS=-1     # GPU layers: -1=all, 0=CPU, N=first N layers (default: hardware auto-detect)
+  - GGUF_FLASH_ATTN=1        # Flash attention: 1=on (faster), 0=off (default: hardware auto-detect)
   - GGUF_CACHE_TYPE_K=q8_0   # Key cache: f16, q8_0, q4_0
   - GGUF_CACHE_TYPE_V=q8_0   # Value cache: f16, q8_0, q4_0
-  - GGUF_N_THREADS=0         # CPU threads: 0=auto
+  - GGUF_N_THREADS=0         # CPU threads: 0=auto (default: hardware auto-detect)
   - LMWEBUI_LOCAL_MAX_ACTIVE=1 # Maximum concurrent local generations
   - LMWEBUI_LOCAL_MAX_QUEUE=8  # Maximum queued local generations
+  - LMWEBUI_RAG_PREWARM=0      # Skip loading/downloading retrieval models at startup
 ```
 
 > A subset of these (context window, GPU toggle, KV cache quality) are also adjustable from the Runtime Manager UI. Env vars serve as backend defaults. Applying local runtime changes unloads the resident model before the next generation uses the new settings.
 
 ### Configuration File
 
-Create `backend/config.yaml` for advanced configuration:
-
-```yaml
-server:
-  host: "0.0.0.0"
-  port: 7070
-  reload: true
-
-database:
-  url: "sqlite:///./data/app.db"
-  echo: false
-
-security:
-  jwt_secret_path: ".secrets/jwt_secret"
-  allowed_origins:
-    - "http://localhost:5177"
-    - "http://localhost:7070"
-
-llm:
-  default_model: "gpt-4o-mini"
-  temperature: 0.7
-```
+The installer writes `~/.lmwebui/config.yaml` (override the location with `LMWEBUI_HOME`). It holds the main backend sections: `paths`, `rag`, `vision`, and `gguf` (including per-model overrides). The bind address and port are not read from `config.yaml` — they come from the service definition (systemd unit / launchd plist); see the CLI docs if you need to change the port.
 
 ## Common Tasks
 
@@ -206,15 +186,15 @@ cd backend && uvicorn app.main:app --host 0.0.0.0 --port 7070 --reload
 curl http://localhost:5177
 
 # If not, start it:
-cd frontend && npm run dev
+cd web && npm run dev
 ```
 
 ### "Database errors"
 
 ```bash
-# Delete and recreate database
-rm -f backend/data/app.db
-cd backend && python -c "from app.database import init_db; init_db()"
+# Delete and recreate database (native install)
+rm -f ~/.lmwebui/data/sql_db/app.db
+lm-webui restart
 ```
 
 ### "Port already in use"
@@ -229,12 +209,11 @@ lsof -ti:5177 | xargs kill -9
 
 - Read the [Features](./features.md) documentation to learn about all capabilities
 - Check the [API Reference](./api-reference.md) for integration options
-- See [Deployment](./deployment.md) for production setup
-- Review [Contributing](./contributing.md) if you want to help improve LM WebUI
+- See [Deployment](./DEPLOYMENT.md) for production setup
+- Review [Contributing](../CONTRIBUTING.md) if you want to help improve LM WebUI
 
 ## Need Help?
 
 - Check the [Troubleshooting](./troubleshooting.md) guide
 - Join [GitHub Discussions](https://github.com/lm-webui/lm-webui/discussions)
 - Open an [Issue](https://github.com/lm-webui/lm-webui/issues) for bugs
-- Review the [FAQ](#) for common questions

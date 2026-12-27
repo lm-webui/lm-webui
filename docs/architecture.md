@@ -28,6 +28,7 @@ The backend is a modular monolith. Key modules:
 - **orchestrator** — chat flow controller (Smart-Modality entry point)
 - **modality** — intent classifier + execution planner (decides whether a request is plain chat, RAG, search, image, or vision)
 - **capabilities** — capability executor (chat, vision, retrieve/search, image generation)
+- **rag** — retrieval pipeline: granite text embeddings, SigLIP2 ONNX multimodal embeddings, FlashRank reranker, LanceDB vector stores (`chunks_*`, `latent_text_*`, `latent_vision_*`), chunking
 - **chat / memory** — session and message persistence, context assembly + summarization
 - **agents** — the Agent Hub: per-provider CLI adapters (`app/agents/providers.py`), a stream-json
   interactive runner (`runner.py`), session + run tracking (`sessions.py`), `--help`-parsed command
@@ -35,7 +36,7 @@ The backend is a modular monolith. Key modules:
 - **database** — SQLite schema + connection pool
 - **hardware / runtime** — GPU/CPU detection and external runtime metadata; `vision_runtime` manages the `llama-server` subprocess for Vision
 - **security** — JWT auth + encryption
-- **services / files** — image generation, file storage, model management
+- **services / files** — image generation, file storage, model management, text extraction (PDF/DOCX/XLSX/text) with RapidOCR for images and scanned PDFs
 
 ## Data Flow
 
@@ -54,6 +55,17 @@ User attaches image → Smart-Modality (VISION) → Vision Capability
         └─ complex query → VL describes → description injected → selected chat model
                           → composes final answer → Stream → UI
 ```
+
+### Multimodal retrieval (RAG)
+```
+Upload → extract text (OCR for images/scanned PDFs) → chunk + embed
+     → granite rows + SigLIP2 text/vision rows in LanceDB
+
+Query → Smart-Modality (latent_retrieve) → granite hybrid + SigLIP2 text/vision search
+     → FlashRank rerank → text chunks into prompt
+     → matched images: attached to the VL model (vision mode) or described by it as a note
+```
+See [Multimodal RAG](./multimodal-rag.md) for the full flow and model list.
 
 ### Image Generation (Studio)
 ```
@@ -92,7 +104,7 @@ permissions run with `--dangerously-skip-permissions` so agents execute unattend
 
 ## Key Design Decisions
 
-- **Streaming** uses the chat WebSocket plus REST SSE for chat and agent streams; both share the same event model.
+- **Streaming** uses SSE for chat (`POST /api/chat/stream`) and agent streams; the agent terminal is a WebSocket.
 - **Shared save pipeline** for image generation (single DB transaction)
 - **SQLite with WAL mode** for zero-config persistence
 - **Connection pool** with 50 connections for concurrent access

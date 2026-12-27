@@ -155,6 +155,7 @@ For detailed documentation, see the [`docs/`](./docs/) directory:
 - **[Getting Started](./docs/getting-started.md)** — Complete setup guide
 - **[Features](./docs/features.md)** — Detailed feature documentation
 - **[Architecture](./docs/architecture.md)** — Backend, frontend, provider, and runtime design
+- **[Multimodal RAG](./docs/multimodal-rag.md)** — How documents and images are indexed and retrieved
 - **[Deployment](./docs/DEPLOYMENT.md)** — Production deployment guides
 - **[CLI](./docs/cli.md)** — Host CLI reference
 - **[Troubleshooting](./docs/troubleshooting.md)** — Common issues and how to fix them

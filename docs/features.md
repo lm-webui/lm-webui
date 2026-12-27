@@ -150,14 +150,25 @@ The current file workflow includes:
 
 - General file uploads for conversation context
 - Image and document processing where supported, including OCR for images and scanned PDFs (RapidOCR, bundled — no model download)
-- Retrieval combining granite embeddings for deep text with SigLIP2 ONNX text + vision cross-modal search; models are pre-downloaded in the background after startup
+- Retrieval combining granite embeddings for text search with SigLIP2 for image-aware search; the retrieval models are fetched in the background after startup
 - Upload status reporting
 - File references associated with conversations
 - Context retrieval for relevant conversation or file content
 - Citation and source display in the chat interface
 - File deletion through the upload management flow
 
-The exact file types and processing behavior depend on the backend configuration and provider capabilities. Treat advanced retrieval behavior as provider- and deployment-dependent rather than assuming every model supports every file type.
+### Multimodal retrieval
+
+When a question needs your uploaded files, retrieval runs before the chat model answers:
+
+- Text passages are matched with granite (vector + keyword search), and images are matched with SigLIP2 by meaning — so asking about a diagram can return both the figure and the text around it.
+- Candidates are reranked with FlashRank and trimmed to fit the context budget.
+- In vision mode, matched images are passed to the VL model. In plain chat, the VL model describes them and that description is added as context for the selected chat model.
+- Retrieval only runs when Smart-Modality decides the request needs it; plain chat skips it.
+
+See [Multimodal RAG](./multimodal-rag.md) for the flow diagram and the models used.
+
+File support also depends on provider and backend configuration. Without the optional audio setup, audio files aren't transcribed; everything else (OCR, text extraction, retrieval) works out of the box.
 
 ## Image Studio and Gallery
 
@@ -240,6 +251,7 @@ Until those capabilities are implemented and documented separately, deployments 
 | Streaming | Yes | Yes | Uses the application chat streaming flow |
 | Image generation | ComfyUI and compatible local services | OpenAI and Google | Provider-dependent |
 | File upload | Yes | Yes | Processing depends on file type and model support |
+| Multimodal retrieval (RAG) | Yes | Yes | Local embeddings via granite + SigLIP2; works with any chat provider |
 | Projects | Yes | Yes | Conversation organization and custom instructions |
 | Agent Hub | Yes | No | Uses the installed host CLI (Claude Code, Codex, OpenCode, Hermes) |
 | Model downloads | GGUF and MLX | No | Managed through the model/runtime interface |
@@ -250,5 +262,6 @@ Until those capabilities are implemented and documented separately, deployments 
 
 - [Getting Started](./getting-started.md) for installation and first-run setup
 - [Architecture](./architecture.md) for the backend, frontend, provider, and runtime design
+- [Multimodal RAG](./multimodal-rag.md) for how documents and images are indexed and retrieved
 - [Deployment](./DEPLOYMENT.md) for Docker and hardware deployment
 - [Contributing](../CONTRIBUTING.md) for development and contribution guidance

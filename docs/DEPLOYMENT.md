@@ -84,20 +84,29 @@ GGUF (llama.cpp) is bundled with hardware-aware defaults. Override via environme
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GGUF_N_CTX` | 4096 | Context window (1024–32768) |
-| `GGUF_N_GPU_LAYERS` | -1 | GPU layers (-1=all, 0=CPU) |
-| `GGUF_FLASH_ATTN` | 1 | Flash attention (1=on, 0=off) |
+| `GGUF_N_CTX` | 8192 | Context window (docker-compose sets 4096) |
+| `GGUF_N_GPU_LAYERS` | hardware auto-detect (fallback -1) | GPU layers (-1=all, 0=CPU) |
+| `GGUF_FLASH_ATTN` | hardware auto-detect (fallback 1) | Flash attention (1=on, 0=off) |
 | `GGUF_CACHE_TYPE_K` | q8_0 | Key cache (f16, q8_0, q4_0) |
 | `GGUF_CACHE_TYPE_V` | q8_0 | Value cache (f16, q8_0, q4_0) |
-| `GGUF_N_THREADS` | 0 | CPU threads (0=auto) |
+| `GGUF_N_THREADS` | hardware auto-detect (fallback 0) | CPU threads (0=auto) |
+| `GGUF_USE_MMAP` | hardware auto-detect (fallback 1) | Memory-map model weights |
+| `GGUF_USE_MLOCK` | hardware auto-detect (fallback 0) | Lock model in RAM |
+| `GGUF_PARALLEL` | 1 | Parallel request slots |
+| `GGUF_JINJA` | 1 | Use the model's Jinja chat template |
 
-Context window, GPU toggle, and KV cache quality are also adjustable from the Runtime Manager UI (Settings → Runtime Manager). Env vars serve as system defaults; UI changes apply per-session.
+Context window, GPU toggle, and KV cache quality are also adjustable from the Runtime Manager UI (Settings → Runtime Manager); the slider range is 1024–131072. Env vars serve as system defaults; UI changes apply per-session.
+
+### Retrieval (RAG)
+
+Retrieval models (granite embedder, FlashRank reranker, SigLIP2 text/vision) are prewarmed at startup: granite and FlashRank are loaded, RapidOCR is bundled, and SigLIP2 files are downloaded without loading ONNX sessions. Set `LMWEBUI_RAG_PREWARM=0` to skip prewarm. Models cache under `<data_dir>/cache/{fastembed,flashrank,siglip2}` — that is `~/.lmwebui/data/cache` natively and `/backend/data/cache` in Docker, so it lives inside the mounted data volume and survives rebuilds. Offline installs fall back to granite text search when SigLIP2 can't be downloaded. See [Multimodal RAG](./multimodal-rag.md).
 
 ### Vision (llama-server)
 
 Vision models are served by `llama-server`. The installer (`install.sh`) installs it as part of the GGUF
-runtime and adds it to the service `PATH`. If you deploy manually (e.g. Docker), ensure `llama-server` is on
-the backend service `PATH` or Vision will report not-ready. Vision bundles live in `models/vision/<model>/`
+runtime and adds it to the service `PATH`; the bundled Docker image includes the same pinned binary. Only
+custom images or manual deployments need to put `llama-server` on the backend service `PATH` (or set
+`LLAMA_SERVER_BIN`), otherwise Vision reports not-ready. Vision bundles live in `models/vision/<model>/`
 and consist of a main GGUF plus its `mmproj`.
 
 `CORS_ORIGINS` is a comma-separated allowlist of browser origins (defaults to `http://localhost:5177,
