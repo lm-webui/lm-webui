@@ -94,3 +94,27 @@ class TestVisionModeDescribe:
         p = plan(message="compare this diagram to the report", file_references=[_img_ref()])
         assert p.vision is True
         assert p.vision_mode == "describe"
+
+
+class TestAttachmentModalities:
+    def test_audio_attachment_uses_knowledge_path(self):
+        ref = {"filename": "note.mp3", "type": "file", "mime": "audio/mpeg"}
+        p = plan(message="what did they say in this audio note?", file_references=[ref])
+        assert p.file_context is True
+        assert p.vision is False
+        assert p.diffusion is False
+
+    def test_unsupported_attachment_degrades_to_doc_path(self):
+        ref = {"filename": "archive.zip", "type": "file", "mime": "application/zip"}
+        p = plan(message="read this file", file_references=[ref])
+        assert p.file_context is True
+        assert p.vision is False
+
+    def test_vision_with_live_cue_composes_search_when_toggle_on(self):
+        p = plan(message="what is the latest news about this image?",
+                 file_references=[_img_ref()], web_search=True)
+        assert p.vision is True
+        assert p.search is True
+        off = plan(message="what is the latest news about this image?",
+                   file_references=[_img_ref()], web_search=False)
+        assert off.vision is True and off.search is False

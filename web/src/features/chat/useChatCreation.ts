@@ -150,6 +150,9 @@ export function useChatCreation(options?: UseChatCreationOptions) {
     let sent = true;
     let receivedContent = false;
     let receivedImageUrl = "";
+    // Latest `sources` payload. It arrives before any token, when the streaming assistant message
+    // doesn't exist yet — so it is buffered here and applied when the stream settles.
+    let sourcesData: any = {};
     try {
       // Route via the normal chat pipeline (smart-modality). Image mode streams the same
       // way and lands as an `image` event → onImage finalizes generatedImageUrl on the message.
@@ -210,7 +213,9 @@ export function useChatCreation(options?: UseChatCreationOptions) {
           setSearchStatus({ stage, message: message || stage });
         },
         onSources: (data) => {
-          // Attach multimodal context to the streamed message live.
+          sourcesData = data || {};
+          // Attach multimodal context to the streamed message live (no-op if it doesn't exist yet;
+          // applied again below from `sourcesData` once streaming settles).
           if (targetIdRef.current && targetConversationId) {
             finalizeMessage(targetConversationId, targetIdRef.current, sourcesToFields(data));
           }
@@ -231,14 +236,15 @@ export function useChatCreation(options?: UseChatCreationOptions) {
           if (!receivedContent && targetIdRef.current) {
             await addMessage(targetConversationId, {
               ...result.assistantMessage,
+              ...sourcesToFields(sourcesData),
               id: targetIdRef.current,
               ...(receivedImageUrl ? { generatedImageUrl: receivedImageUrl } : {}),
               created_at: (result.assistantMessage as any).created_at || new Date().toISOString()
             });
           } else {
-            finalizeMessage(targetConversationId, targetIdRef.current, sourcesToFields(
-              result.assistantMessage as any
-            ));
+            // Use the raw payload (it carries search_query / retrieved_images) — the
+            // assistantMessage mirrors camelCase fields and would blank them out.
+            finalizeMessage(targetConversationId, targetIdRef.current, sourcesToFields(sourcesData));
           }
 
           // Complete conversation creation loading

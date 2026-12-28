@@ -1,7 +1,6 @@
 """Tiny in-memory sliding-window limiter for auth brute-force protection.
 
-ponytail: process-local state, single uvicorn worker (matches the current dev/prod
-scripts). Move to a shared store (Redis/SQLite) if the backend ever runs multi-worker.
+Process-local state; assumes a single uvicorn worker.
 """
 from __future__ import annotations
 

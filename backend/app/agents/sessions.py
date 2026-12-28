@@ -152,8 +152,8 @@ class AgentSessions:
         s = self._sessions.get(sid)
         if s and s["active_run"]:
             # Keep the tail; a long run's output is otherwise retained in full until the process
-            # ends, with no cap at all (only the run *list* is bounded).
-            # ponytail: the transcript only ever reads the last block, so the tail is enough.
+            # ends, with no cap at all (only the run *list* is bounded). The transcript only
+            # reads the last block, so the tail is enough.
             s["active_run"]["output"] = (s["active_run"]["output"] + text)[-_MAX_OUTPUT_CHARS:]
 
     def end_run(self, sid: str, exit_code: int, usage: dict | None = None,

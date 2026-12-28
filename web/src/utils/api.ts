@@ -403,9 +403,6 @@ export async function searchQuery(query: string): Promise<Array<{title: string, 
   return response;
 }
 
-// ponytail: generateDocx/generateXlsx removed — they called /api/generate/docx|xlsx, which
-// never existed in the backend. If revived, resolve the key server-side like generateImage.
-
 export async function generateImage(req: ChatRequest, conversationId?: string): Promise<string> {
   // The stored key is resolved server-side from the encrypted store — never fetch plaintext here.
   // Backend unified endpoint expects: { provider, model, prompt, params }
@@ -483,10 +480,8 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache
 /**
  * Drop every cached model list so the next fetch actually reaches the providers.
  * In-flight promises go too: one started before a credential change would otherwise be
- * returned to the caller asking for post-change data.
- *
- * ponytail: a request already in flight still resolves and can re-cache a pre-change list;
- * the next refresh overwrites it. Not worth abort plumbing.
+ * returned to the caller asking for post-change data. A request already in flight can still
+ * re-cache a pre-change list; the next refresh overwrites it.
  */
 export function clearModelsCache(): void {
   for (const key of Object.keys(modelsCache)) delete modelsCache[key];

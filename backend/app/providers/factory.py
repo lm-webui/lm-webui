@@ -51,7 +51,6 @@ class ProviderFactory:
         if provider_id not in cls._registry:
             return None
 
-        # For now, we use singletons for providers unless specific config is passed
         if provider_id in cls._instances and not kwargs:
             return cls._instances[provider_id]
 

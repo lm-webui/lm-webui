@@ -82,7 +82,7 @@ jobs:
     # `macos-14` is the free arm64 (Apple Silicon) runner and matches the
     # LM-WebUI-macos-arm64.dmg name / "Apple Silicon" claim. `macos-14-xlarge` is a
     # PAID larger runner (Team/Enterprise) — it blocks free repos before any step runs.
-    # ponytail: to build Intel instead, use macos-14-large and rename to
+    # To build Intel instead, use macos-14-large and rename to
     # LM-WebUI-macos-x86_64.dmg — never publish a mislabeled binary.
     runs-on: macos-14
     permissions:

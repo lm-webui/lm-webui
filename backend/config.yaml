@@ -67,3 +67,18 @@ gguf:
   #   LFM3-1.7B:        {draft_model: "../LFM3-1.7B-DFlash2-Q4_K_M/LFM3-1.7B-DFlash2-Q4_K_M.gguf", spec_type: "draft-dflash2"}
   #   Ternary-Bonsai-2-9B: {binary_path: "/path/to/prism-llama-server"}  # fork-only quants (PTQ1_0/PQ2_0)
   models: {}
+
+# External tools (routed by the Tool Router). Enabled by default; set enabled: false to opt out.
+tools:
+  web_search:
+    enabled: true
+  url_fetch:
+    enabled: true
+  video:
+    enabled: true
+    max_filesize_mb: 100
+
+# Unified execution engine limits (network tool steps only; local runtimes/ASR have no timeout).
+execution:
+  default_timeout: 120
+  max_retries: 1

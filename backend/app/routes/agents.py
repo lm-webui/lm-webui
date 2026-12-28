@@ -164,11 +164,7 @@ async def get_session(agent: str, sid: str,
 @router.post("/{agent}/sessions/{sid}/compact", dependencies=[Depends(require_permission("agents.manage"))])
 async def compact_session(agent: str, sid: str,
                           current_user: dict = Depends(require_permission("agents.manage"))):
-    """Reset a session's context: clear the transcript + claude session id (next run starts fresh).
-
-    ponytail: the old claude session lingers on disk as an orphan — acceptable; claude has no CLI
-    to delete a session by id.
-    """
+    """Reset a session's context: clear the transcript + claude session id (next run starts fresh)."""
     s = sessions.get(sid)
     if not s or s.get("agent") != agent or (s.get("owner_id") != current_user["id"] and current_user.get("role") != "admin"):
         raise HTTPException(404, "Session not found")

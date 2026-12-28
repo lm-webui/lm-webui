@@ -17,6 +17,7 @@ class CapabilityContext:
     model_id: str = ""
     provider: Any = None
     conversation_id: str = ""
+    request_id: str = ""
     api_key: Optional[str] = None
     system_prompt: str = ""
     temperature: float = 0.7

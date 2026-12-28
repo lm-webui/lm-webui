@@ -73,7 +73,7 @@ def validate(name: str, path: Path, content: str) -> None:
     """Reject content that would break the CLI. Raises ValueError (mapped to 400 by the route).
 
     Only `.json` is checked: `.jsonc`/`.toml`/`.yaml` have no parser here, so they are written as
-    typed. (ponytail: add a real parser per format when a broken save actually bites.)
+    typed.
     """
     size = len(content.encode("utf-8"))
     if size > MAX_FILE_BYTES:

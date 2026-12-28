@@ -35,8 +35,7 @@ def _validate_url(url: str) -> None:
     The URL comes straight from the request body, so without this the endpoint is a
     full SSRF primitive (cloud metadata, internal services, file:// reads).
 
-    ponytail: same ceiling as the search guard — checked pre-DNS and not re-checked
-    after redirects. See app/search/fetch.py:blocked_host.
+    Checked pre-DNS and not re-checked after redirects (see app/search/fetch.py:blocked_host).
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):

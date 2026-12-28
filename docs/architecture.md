@@ -26,8 +26,10 @@ The backend is a modular monolith. Key modules:
 - **routes** — REST + WebSocket endpoints
 - **providers** — AI provider implementations (`remote/` for cloud APIs, `local/` for local runtimes)
 - **orchestrator** — chat flow controller (Smart-Modality entry point)
-- **modality** — intent classifier + execution planner (decides whether a request is plain chat, RAG, search, image, or vision)
-- **capabilities** — capability executor (chat, vision, retrieve/search, image generation)
+- **modality** — intent classifier + execution planner (routes internal capabilities: chat, RAG, vision, image generation)
+- **tools** — Tool Router + external tools (web search, URL fetch, video transcript), with per-tool enable/disable in config `tools.*`
+- **execution** — unified execution engine: one task lifecycle/timeout/cancel/retry path shared by modality capabilities and tools
+- **capabilities** — capability executors (chat, vision, retrieve, file context, image generation) and the sources/provenance builder
 - **rag** — retrieval pipeline: granite text embeddings, SigLIP2 ONNX multimodal embeddings, FlashRank reranker, LanceDB vector stores (`chunks_*`, `latent_text_*`, `latent_vision_*`), chunking
 - **chat / memory** — session and message persistence, context assembly + summarization
 - **agents** — the Agent Hub: per-provider CLI adapters (`app/agents/providers.py`), a stream-json
@@ -42,9 +44,13 @@ The backend is a modular monolith. Key modules:
 
 ### Chat
 ```
-User → WebSocket/REST → Orchestrator → Intent Classifier → Execution Plan
-     → Capability Executor → Chat/Vision Capability → Provider → LLM → Stream → UI
+User → REST/SSE → Orchestrator → Intent Classifier → Execution Plan + Tool Router
+     → Unified Execution Engine (capabilities + tools) → Prompt Builder → Provider → LLM → Stream → UI
 ```
+
+Web search is routed by the Tool Router and composes with retrieval/vision: when the search
+toggle is ON and the message asks for current information (e.g. "latest news about this report"),
+search runs alongside RAG or Vision and both sections are combined in the prompt.
 
 ### Vision
 ```

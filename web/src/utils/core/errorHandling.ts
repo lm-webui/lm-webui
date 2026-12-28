@@ -189,12 +189,7 @@ export function logError(error: AppError, additionalContext?: Record<string, any
   if (process.env.NODE_ENV !== 'production') {
     console.error('Application Error:', logEntry);
   }
-  
-  // TODO: In production, send to error tracking service (Sentry, etc.)
-  // if (process.env.NODE_ENV === 'production') {
-  //   // Send to error tracking service
-  // }
-  
+
   return logEntry;
 }
 

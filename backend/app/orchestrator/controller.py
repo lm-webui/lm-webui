@@ -5,8 +5,6 @@ Coordinates chat flow: Session → Context → Generation → Persistence.
 import logging
 import asyncio
 import time
-from datetime import datetime, timezone
-from urllib.parse import urlparse
 from typing import AsyncGenerator, Optional, Dict, Any, List
 from app.providers.schemas import ModelEvent
 from app.providers.factory import ProviderFactory
@@ -44,79 +42,8 @@ def _is_followup_question(message: str) -> bool:
     return message.rstrip().endswith("?") or bool(re.search(_FOLLOWUP_QUESTION, message, re.I))
 
 
-def _build_sources_event(ctx) -> ModelEvent:
-    """Flatten collected capability results into a structured `sources` ModelEvent.
-
-    The client uses this to render citations, the Sources panel, context badges, and the
-    retrieved-image strip.
-    """
-    from app.capabilities.results import MultimodalResult, RetrievalResult, SearchResult, VisionResult
-
-    # "memory" is the one flag no capability sets: it reports whether a conversation summary was
-    # injected into the prompt, which the prompt builder records in ctx.context_info. It used to be
-    # hardcoded False forever, so the UI's memory badge could never light up.
-    context_used = {"memory": bool(getattr(ctx, "context_info", {}).get("memory")),
-                    "rag": False, "vision": False, "web_search": False, "audio": False}
-    sources: list[dict] = []
-    retrieved_images: list[str] = []
-    search_query = ""
-    search_provider = ""
-    retrieved_at = ""
-
-    for r in (ctx.results or []):
-        if isinstance(r, RetrievalResult) and r.chunks:
-            context_used["rag"] = True
-            for chunk in r.chunks[:10]:
-                first = (chunk or "").split("\n")[0]
-                sources.append({"title": first or "Document", "type": "document",
-                                "snippet": chunk, "source": first})
-        elif isinstance(r, MultimodalResult) and (r.text_chunks or r.image_refs):
-            context_used["rag"] = True
-            for chunk in (r.text_chunks or [])[:10]:
-                first = (chunk or "").split("\n")[0]
-                sources.append({"title": first or "Context", "type": "document",
-                                "snippet": chunk, "source": first})
-            for ref in (r.image_refs or []):
-                path = ref.get("media_path") or ref.get("file_id")
-                if path:
-                    retrieved_images.append(path)
-                sources.append({"title": ref.get("caption") or path or "Image", "type": "image",
-                                "snippet": ref.get("caption") or "", "source": path or ""})
-        elif isinstance(r, SearchResult) and r.items:
-            context_used["web_search"] = True
-            search_query = r.query
-            search_provider = r.provider
-            retrieved_at = datetime.now(timezone.utc).isoformat()
-            for it in r.items[:10]:
-                url = it.get("url") or ""
-                title = it.get("title") or url or "Web result"
-                sources.append({"title": title, "type": "web", "snippet": it.get("snippet") or "", "source": url,
-                                "domain": urlparse(url).netloc.removeprefix("www."),
-                                "provider": search_provider, "retrieved_at": retrieved_at,
-                                "published_at": it.get("published_at") or it.get("date")})
-        elif isinstance(r, VisionResult) and getattr(r, "ready", False):
-            context_used["vision"] = True
-            if r.text:
-                sources.append({"title": "Image description", "type": "vision", "snippet": r.text, "source": ""})
-
-    transcript = getattr(ctx, "transcript", "")
-    if transcript:
-        context_used["audio"] = True
-        sources.append({
-            "title": getattr(ctx, "transcript_title", "") or "Video transcript",
-            "type": "transcript",
-            "snippet": transcript,
-            "source": getattr(ctx, "transcript_url", "") or "",
-        })
-
-    return ModelEvent.sources({
-        "context_used": context_used,
-        "sources": sources,
-        "retrieved_images": retrieved_images,
-        "search_query": search_query,
-        "search_provider": search_provider,
-        "retrieved_at": retrieved_at,
-    })
+# Sources provenance lives in its own module; kept under the old name for the controller flow.
+from app.capabilities.sources import build_sources_event as _build_sources_event
 
 
 class OrchestratorController:
@@ -253,6 +180,19 @@ class OrchestratorController:
                 image_mode=bool(getattr(chat_request, "isImageMode", False)),
                 backfilled=_backfilled,
             )
+            # Routing decision trace (no message content, no keys): what the planner chose and
+            # which external tools the Tool Router enabled for this request.
+            _steps = [n for n in ("file_context", "retrieve", "latent_retrieve", "vision",
+                                  "url_fetch", "search", "transcribe", "diffusion")
+                      if getattr(exec_plan, n, False)]
+            _tools = [t for t, flag in (("web_search", exec_plan.search),
+                                        ("url_fetch", getattr(exec_plan, "url_fetch", False)),
+                                        ("video", getattr(exec_plan, "transcribe", False))) if flag]
+            logger.info(
+                "routing request=%s conversation_id=%s class=%s steps=%s tools=%s",
+                getattr(chat_request, "job_id", None) or chat_request.sessionId,
+                actual_conversation_id, exec_plan.processing_class, _steps, _tools,
+            )
 
             from app.capabilities import CapabilityContext, execute_plan as run_capabilities
             ctx = CapabilityContext(
@@ -263,6 +203,7 @@ class OrchestratorController:
                 provider=provider,
                 conversation_id=actual_conversation_id,
             )
+            ctx.request_id = getattr(chat_request, "job_id", None) or chat_request.sessionId
             # Mark refs as inherited so vision only gates backfilled images (rec-3), not this message's.
             ctx.backfilled_refs = chat_request.file_references is not None and _backfilled
             # execute_plan is an async generator — forward its live stage events.
@@ -279,6 +220,25 @@ class OrchestratorController:
                 yield ModelEvent.token(
                     f"⚠️ Vision isn't ready: {reason}\nYour message was answered without image analysis.\n\n"
                 )
+
+            # Video planned but no transcript came back (captions absent + ASR unavailable/empty):
+            # say so instead of silently answering as if the video had been read.
+            if getattr(exec_plan, "transcribe", False) and not getattr(ctx, "transcript", ""):
+                yield ModelEvent.token(
+                    "⚠️ Couldn't get a transcript for that video (no captions and speech-to-text "
+                    "is unavailable or returned no text). Your message was answered without the "
+                    "video content.\n\n"
+                )
+
+            # Web search planned but no results (empty result, failure, or timeout): report the
+            # unavailability rather than pretending a search informed the answer.
+            if exec_plan.search:
+                from app.capabilities.results import SearchResult
+                if not any(isinstance(r, SearchResult) and r.items for r in (ctx.results or [])):
+                    yield ModelEvent.token(
+                        "⚠️ Web search returned no results (search may be unavailable or "
+                        "misconfigured). Answering from the model's own knowledge.\n\n"
+                    )
 
             # Use one source payload for both the live UI and persisted history.
             sources_event = _build_sources_event(ctx)

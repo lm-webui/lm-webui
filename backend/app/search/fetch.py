@@ -31,9 +31,8 @@ def blocked_host(host: str) -> bool:
     outside: without this, a URL pointing at 127.0.0.1 or the cloud metadata endpoint
     turns either one into an SSRF primitive.
 
-    ponytail: resolved pre-DNS, same ceiling as the implementation this was ported from — a host
-    that resolves to a private IP after this check still gets through, and redirects are not
-    re-validated. Close it with a custom adapter binding to a validated IP if that ever matters.
+    Resolved pre-DNS: a host resolving to a private IP after this check, or via redirect, still
+    gets through.
     """
     host = host.rstrip(".").lower()
     if not host or host in _BLOCKED_HOSTS or host.endswith(".localhost"):

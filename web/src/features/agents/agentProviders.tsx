@@ -27,7 +27,6 @@ export const AGENT_META: Record<string, { label: string; icon: AgentIcon; color:
 };
 export const AGENT_IDS = ["claude", "codex", "opencode", "hermes"];
 
-// ponytail: hermes has no simple brand glyph; render its initial as a styled letter.
 function HermesIcon({ className }: { className?: string }) {
   return <span className={className}>H</span>;
 }

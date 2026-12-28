@@ -241,8 +241,7 @@ def _build_workflow_gguf(params: dict) -> dict:
     """ComfyUI graph for GGUF-quantized diffusion (needs ComfyUI's GGUF node pack).
 
     The GGUF UNet loads via `UnetLoaderGGUF`; CLIP + VAE come from a base safetensors checkpoint.
-    ponytail: best-effort against the standard node names — the user must have the GGUF nodes + the
-    base checkpoint present in ComfyUI.
+    Requires the GGUF nodes + a base checkpoint in ComfyUI.
     """
     return {
         "1": {"class_type": "UnetLoaderGGUF",

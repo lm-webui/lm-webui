@@ -196,11 +196,12 @@ def test_live_message_with_a_video_still_transcribes():
     assert gen.diffusion is True and gen.transcribe is False
 
 
-# ── web search is for plain text chat only ────────────────────────────────
+# ── web search composes with RAG / Vision when the toggle is ON ────────────
 #
-# Search must not compose with the other modalities. A message carrying retrieved documents, an
-# image (vision/OCR) or a file is answered from that material; adding a web search costs a search
-# plus page fetches and dilutes the context the user actually asked about.
+# Spec §6/§8: an attached document or image does not suppress a search when the user has web
+# search ON and the message itself asks for current information ("latest news about this report",
+# "research this product and compare it with this image"). No live cue → no search; toggle OFF
+# → never searches. Image generation / image mode still own the request outright.
 
 IMG = [{"type": "image", "media_path": "/tmp/x.png"}]
 PDF = [{"type": "document", "media_path": "/tmp/x.pdf", "filename": "x.pdf"}]
@@ -216,29 +217,34 @@ def test_image_mode_does_not_search():
     assert p.diffusion is True and p.search is False
 
 
-def test_vision_does_not_search():
-    """An attached image with a live-ish question is answered from the image."""
+def test_vision_composes_with_search_when_toggle_on():
+    """Toggle ON + live cue + image → vision and web search both run."""
     p = plan(message="what is the latest price shown here?", file_references=IMG, web_search=True)
     assert p.vision is True
-    assert p.search is False, "vision composed with web search"
+    assert p.search is True
+    off = plan(message="what is the latest price shown here?", file_references=IMG, web_search=False)
+    assert off.vision is True and off.search is False
 
 
-def test_rag_does_not_search():
-    """A document question is answered from the document."""
+def test_rag_composes_with_search_when_toggle_on():
+    """Toggle ON + live cue + document → retrieval and web search both run."""
     p = plan(message="what is the latest figure in my report?", file_references=PDF, web_search=True)
     assert p.file_context or p.retrieve or p.latent_retrieve
-    assert p.search is False, "RAG composed with web search"
+    assert p.search is True
+    off = plan(message="what is the latest figure in my report?", file_references=PDF, web_search=False)
+    assert off.file_context or off.retrieve or off.latent_retrieve
+    assert off.search is False
 
 
-def test_medium_is_preserved_while_search_is_dropped():
-    """Bypassing search must not disable the modality that should answer the question."""
+def test_medium_is_preserved_when_no_live_cue():
+    """A document question with no live cue never searches; the doc modality still runs."""
     p = plan(message="summarise this file for me", file_references=PDF, web_search=True)
     assert p.search is False
     assert p.file_context is True or p.retrieve is True
 
 
 def test_plain_text_chat_still_searches_when_asked():
-    """The case the whole feature exists for — and the only one that should search now."""
+    """The case the whole feature exists for."""
     p = plan(message="what is the latest news about python 3.13?", web_search=True)
     assert p.diffusion is False and p.vision is False
     assert p.search is True

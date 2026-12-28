@@ -99,7 +99,7 @@ GENERATION_HINTS = ("generate an image", "create an image", "make an image", "dr
                     "draw an", "create a picture", "generate a picture", "image of",
                     "picture of", "logo of", "illustrate", "generate a logo", "design a")
 AUDIO_HINTS = ("transcribe", "voice note", "audio note", "what did they say", "convert audio")
-# Matches a YouTube video link → signals the transcribe_url capability (video summarization).
+# Matches a YouTube video link → signals the video tool (video summarization).
 YOUTUBE_RE = re.compile(
     r"(?:youtube\.com/(?:watch\?v=|shorts/|embed/)|youtu\.be/)([\w-]{6,})", re.IGNORECASE)
 # Free-text signals that the user is asking about an image — shared by the planner
@@ -155,6 +155,12 @@ def _has_hint(message: str, hints) -> Optional[str]:
     return None
 
 
+def has_live_hint(message: str) -> bool:
+    """True when the message asks for current/real-time information (LIVE cue)."""
+    m = (message or "").strip().lower()
+    return bool(_has_hint(m, WEB_HINTS) or _WEB_HINTS_RE.search(m))
+
+
 def classify(req: IntentRequest) -> IntentResult:
     """Classify intent from metadata first, then text hints."""
     message = (req.message or "").strip().lower()
@@ -186,10 +192,10 @@ def classify(req: IntentRequest) -> IntentResult:
     #    `req.web_search` is deliberately NOT consulted here. It is a permission, not a command:
     #    short-circuiting on it made every message LIVE, so "hello" triggered a full search and up
     #    to three page fetches. Whether the toggle permits a search is decided in the planner.
-    h = _has_hint(message, WEB_HINTS)
-    if h or _WEB_HINTS_RE.search(message):
+    if has_live_hint(message):
+        h = _has_hint(message, WEB_HINTS) or "down"
         return IntentResult(ProcessingClass.LIVE, KnowledgeScope.WEB, requires_live_data=True,
-                            matched_hint=h or "down")
+                            matched_hint=h)
 
     # 5. DIRECT — general knowledge (model answers).
     return IntentResult(ProcessingClass.DIRECT, KnowledgeScope.MODEL, matched_hint=None)

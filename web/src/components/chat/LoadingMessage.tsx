@@ -48,7 +48,7 @@ export function LoadingMessage({
 
   // While a web search is actively running (pre-token), show the shimmering SearchTool
   // instead of the generic loader — fills the gap before the first token streams.
-  const isSearching = !!searchStatus && /search|web/i.test(searchStatus.stage + searchStatus.message);
+  const isSearching = searchStatus?.stage === "search";
   if (isSearching) {
     return (
       <div

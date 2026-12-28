@@ -723,15 +723,12 @@ export function Message({
               isMobile={isMobile}
               copied={copied}
               onCopy={() => copyToClipboard(message.content)}
-              onEdit={() => {
-                /* TODO: Implement edit */
-              }}
+              onEdit={() => {}}
               showRegenerate={false}
               showShare={false}
               showLike={false}
               showDislike={false}
-              // showEdit defaults to true, which is why a user bubble was also rendering an Edit
-              // button — for an action that is still a TODO. The row is copy + timestamp.
+              // showEdit defaults to true; the row is copy + timestamp only.
               showEdit={false}
             />
           )}
@@ -769,12 +766,8 @@ export function Message({
               isMobile={isMobile}
               copied={copied}
               onCopy={() => copyToClipboard(message.content)}
-              onLike={() => {
-                /* TODO: Implement like */
-              }}
-              onDislike={() => {
-                /* TODO: Implement dislike */
-              }}
+              onLike={() => {}}
+              onDislike={() => {}}
               {...(onRegenerate ? { onRegenerate } : {})}
               {...(onAddToProject ? { onAddToProject } : {})}
               showEdit={false}

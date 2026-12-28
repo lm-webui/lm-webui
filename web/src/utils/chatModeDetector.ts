@@ -71,8 +71,7 @@ export function detectChatMode(
   } else if (hasImages && (!requestedMode || requestedMode === 'basic')) {
     return 'vision';
   } else if (hasDocuments && hasImages) {
-    // Both documents and images - prioritize RAG for now
-    // In future, could implement hybrid mode
+    // Both documents and images: use RAG.
     return 'rag';
   }
   

@@ -12,7 +12,6 @@ plain-text output stays readable.
 import json
 
 # Keys that carry human-readable text, in the shapes the CLIs actually emit.
-# ponytail: shallow and heuristic; pin each CLI's schema once its frames stop moving.
 _TEXT_KEYS = ("content", "text", "answer", "result", "output", "message")
 
 

@@ -475,8 +475,6 @@ class GGUFDownloadManager:
         Args:
             older_than_hours: Remove tasks older than this many hours
         """
-        # This would implement cleanup logic for completed tasks
-        # For now, it's a placeholder for future implementation
         pass
 
 

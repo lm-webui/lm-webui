@@ -38,7 +38,8 @@ Current chat capabilities include:
 - Rename, delete, pin, archive, and restore actions
 - Conversation search and recent-conversation navigation
 - Coding mode for programming-oriented prompts
-- Search mode with selectable search engine configuration
+- Search mode with selectable search engine configuration (composes with attached documents or images when the question asks for current information)
+- Link reading: pasting a webpage link lets the model read the page, and a YouTube link is transcribed (existing/auto captions first, audio ASR fallback)
 - Image mode for image-aware or image-generation workflows
 - Stop/cancel controls while a response is being generated
 

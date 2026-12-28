@@ -83,7 +83,6 @@ const CodeBlock = React.forwardRef<HTMLDivElement, CodeBlockProps>(
     }
 
     const handleRun = () => {
-      // TODO: Implement code execution logic
     }
 
     const highlightedContent = highlightSyntax(children, language)

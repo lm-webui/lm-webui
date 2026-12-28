@@ -170,7 +170,6 @@ async def run(agent: str, prompt: str, cwd: str, holder: dict | None = None,
     """
     cmd = resume_run_cmd(agent, cwd, resume_id) or [*AGENTS[agent].run]
     # A prompt starting with "-" would otherwise be read as a flag by the CLI.
-    # ponytail: argv stays the transport; move to stdin if a prompt ever approaches ARG_MAX.
     if prompt.startswith("-"):
         cmd.append("--")
     cmd.append(prompt)

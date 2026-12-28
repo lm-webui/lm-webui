@@ -4,9 +4,8 @@ Each agent runs inside a pseudo-terminal so its native interactive CLI (prompts,
 spinners, colors, cursor, arrow-key selection) works unchanged. One session per (agent, sid),
 owned independently — no global name-keyed map, so concurrent sessions can't cross-route input.
 
-ponytail: `create_subprocess_exec` with the pty slave as stdin/stdout/stderr + start_new_session.
-No manual fork/TIOCSCTTY dance — `isatty()` is what the CLIs actually gate on, and that's satisfied
-by the slave fd. If a CLI turns out to need a controlling tty, switch to `pty.fork()`.
+`create_subprocess_exec` with the pty slave as stdin/stdout/stderr + start_new_session.
+`isatty()` is satisfied by the slave fd without a controlling tty.
 """
 import asyncio
 import fcntl
@@ -86,8 +85,7 @@ class TerminalSession:
         self._controller: str | None = None
         self._controller_user: int | None = None
         self._lease_until = 0.0
-        # Bounded output buffer for reconnect replay. ponytail: deque(maxlen); a full backlog drops
-        # the oldest bytes — acceptable, the CLI restates context if the user needs it.
+        # Bounded output buffer for reconnect replay; a full backlog drops the oldest bytes.
         self._backlog: deque[bytes] = deque(maxlen=backlog)
         self._exit_code: int | None = None
 
@@ -274,9 +272,6 @@ class TerminalRegistry:
     A session outlives the WebSocket that opened it: disconnecting detaches, it does not kill,
     so the client can reconnect and replay the backlog. The process is reaped when its session
     is deleted, or by the registry noticing it exited.
-
-    ponytail: an abandoned session keeps its CLI process until the session is deleted. Add an
-    idle reaper if unattended tabs ever pile up on a shared deployment.
     """
 
     def __init__(self):

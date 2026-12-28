@@ -36,7 +36,7 @@ jobs:
         run: |
           uv pip install --system ruff mypy pip-audit pytest pytest-cov
           cd backend && uv pip install --system -r requirements-test.txt
-      # Code quality checks (non-blocking for now)
+      # Code quality checks (non-blocking)
       - name: Run Ruff linting
         run: ruff check backend || echo "Ruff found issues that need addressing"
 

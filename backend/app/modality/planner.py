@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List
 
-from .intent_classifier import IntentRequest, IntentResult, ProcessingClass, classify, _is_image, IMG_SIGNAL_RE, YOUTUBE_RE
+from .intent_classifier import IntentRequest, IntentResult, ProcessingClass, classify, _is_image, IMG_SIGNAL_RE, has_live_hint
 
 
 @dataclass
@@ -22,11 +22,13 @@ class ExecutionPlan:
     retrieve: bool = False      # run RAG retrieval (knowledge search)
     latent_retrieve: bool = False  # multimodal latent retrieval (granite-embedding + SigLIP)
     file_context: bool = False  # inject direct extracted text of attachments
-    search: bool = False        # run web search
+    search: bool = False        # run web search (decided by the Tool Router)
+    url_fetch: bool = False     # read an explicit webpage URL (Tool Router)
+    tool_inputs: dict = field(default_factory=dict)  # {tool_id: ToolRequest.input} (Tool Router)
     vision: bool = False        # image attachment -> vision model
     vision_mode: str = "direct" # "direct" (VL answers) | "describe" (VL describes → selected LLM)
     diffusion: bool = False     # image generation
-    transcribe: bool = False    # linked YouTube video → transcribe → summarize
+    transcribe: bool = False    # linked YouTube video → transcribe → summarize (Tool Router)
     processing_class: str = ""  # informational (DIRECT/LIVE/KNOWLEDGE/VISION/GENERATE)
     background: List[str] = field(default_factory=list)  # post-answer jobs
 
@@ -100,18 +102,26 @@ def plan(
         p.diffusion = True
         return p  # image generation takes over
 
-    # A linked YouTube video → transcribe and summarize (independent of other modalities).
-    # Checked above the LIVE branch, because that branch returns early.
-    # Deliberately below the image_mode / GENERATE returns: those own the request outright, and an
-    # image-mode request with a pasted link must not also pay for a video transcription.
-    if YOUTUBE_RE.search(message or ""):
-        p.transcribe = True
+    # External routing (video / explicit URL / web search) belongs to the Tool Router, not
+    # Smart-Modality. Checked above the LIVE branch because that branch returns early, and
+    # deliberately below the image_mode / GENERATE returns: those own the request outright, and
+    # an image-mode request with a pasted link must not also pay for a video transcription.
+    # The web-search toggle is authoritative in BOTH directions and lives in the router. Search
+    # composes with retrieval/vision: an attached document or image does not suppress a search
+    # when the toggle is ON and the message itself carries a live cue (e.g. "latest news about
+    # this report"); image generation and image mode still return before this point.
+    from app.tools.router import route as route_tools
+    tool_requests = route_tools(
+        message=message,
+        web_search=bool(web_search),
+        live=intent.processing_class == ProcessingClass.LIVE or has_live_hint(message),
+    )
+    p.transcribe = any(r.tool_id == "video" for r in tool_requests)
+    p.search = any(r.tool_id == "web_search" for r in tool_requests)
+    p.url_fetch = any(r.tool_id == "url_fetch" for r in tool_requests)
+    p.tool_inputs = {r.tool_id: r.input for r in tool_requests}
 
     if intent.processing_class == ProcessingClass.LIVE:
-        # The toggle is authoritative in BOTH directions. This set p.search unconditionally, so a
-        # message carrying a recency cue ("latest news") searched even with web search switched
-        # OFF — the toggle could force a search on but never off.
-        p.search = bool(web_search)
         return p
 
     # Mixed image + doc: run ONLY the pipeline the question targets (rec 2), to
@@ -156,10 +166,8 @@ def plan(
             else:
                 p.retrieve = True
 
-    # Web search is for plain text chat only. It deliberately does NOT compose with the other
-    # modalities: a message already carrying retrieved documents, an image (vision/OCR) or a file
-    # is answered from that material, and bolting a web search onto it costs a search plus up to
-    # three page fetches while diluting the context it was actually asked about.
-    # The only path that sets `search` is the LIVE branch above.
+    # Web search (`search`) is set only by the Tool Router above: toggle ON + a live cue in the
+    # message. It never fires on a technical keyword or without the toggle, and it composes with
+    # retrieval/vision when the message asks for current information about the attached material.
 
     return p

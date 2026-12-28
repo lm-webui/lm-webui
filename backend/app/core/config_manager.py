@@ -187,6 +187,29 @@ class ComfyUIConfig(BaseModel):
     startup_timeout_s: int = Field(default=180, ge=10, description="Seconds to wait for a ready server")
 
 
+class ToolToggle(BaseModel):
+    """Enable/disable a single external tool."""
+    enabled: bool = Field(default=True, description="Enable this tool")
+
+
+class VideoToolConfig(ToolToggle):
+    """Video tool: opt-out + audio-download size cap for the ASR fallback."""
+    max_filesize_mb: int = Field(default=100, ge=1, description="Max audio download size (MB)")
+
+
+class ToolsConfig(BaseModel):
+    """External tool opt-outs (web search / URL fetch / video)."""
+    web_search: ToolToggle = Field(default_factory=ToolToggle)
+    url_fetch: ToolToggle = Field(default_factory=ToolToggle)
+    video: VideoToolConfig = Field(default_factory=VideoToolConfig)
+
+
+class ExecutionConfig(BaseModel):
+    """Unified execution engine limits for network tool steps."""
+    default_timeout: float = Field(default=120.0, gt=0, description="Timeout (s) for network tool steps")
+    max_retries: int = Field(default=1, ge=0, le=5, description="Retries for network tool steps on failure")
+
+
 class AppConfig(BaseModel):
     """Main application configuration"""
     environment: Environment = Field(default=Environment.DEVELOPMENT, description="Application environment")
@@ -203,6 +226,8 @@ class AppConfig(BaseModel):
     vision: VisionConfig = Field(default_factory=VisionConfig)
     gguf: GGUFConfig = Field(default_factory=GGUFConfig)
     comfyui: ComfyUIConfig = Field(default_factory=ComfyUIConfig)
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     
     class Config:
         env_prefix = "APP_"

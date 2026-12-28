@@ -69,8 +69,7 @@ def extract_session_id(agent: str, output: str) -> str | None:
 
 
 # detect() spawns a `--version` subprocess per call; throttle it so re-opens of the agent
-# list / Manage tab don't re-spawn subprocesses every time. (ponytail: naive dict cache, fine for
-# the handful of agents here.)
+# list / Manage tab don't re-spawn subprocesses every time.
 #
 # Two TTLs, because the two verdicts are not equally trustworthy. "installed" is stable — nothing
 # removes a binary on its own. "missing" is a guess with a short shelf life: the user may be
@@ -170,8 +169,8 @@ def ensure_agent_path() -> None:
     guarantees a service never runs someone's venv is that nothing ever asks for a bare `python`.
     test_agents.py::test_backend_never_spawns_a_bare_interpreter enforces this.
 
-    ponytail: process-global, so it also affects the llama-server/runtime `shutil.which` checks
-    outside the agent hub — those can only gain resolvable names, never lose one.
+    Process-global; also affects the llama-server/runtime `shutil.which` checks outside the
+    agent hub (they can only gain resolvable names).
     """
     global _AGENT_PATH_READY
     if _AGENT_PATH_READY:

@@ -23,7 +23,7 @@ class ChatRequest:
     projectId: Optional[str] = None
     isImageMode: Optional[bool] = False
     # NOTE: there is no per-request search engine. The engine is a persisted user setting
-    # (user_settings.selectedSearchEngine, read at capabilities/search.py:_get_search_config);
+    # (user_settings.selectedSearchEngine, read at app/tools/web_search.py:_get_search_config);
     # a request-level copy was sent by the client and ignored by everything.
 
     def __post_init__(self):

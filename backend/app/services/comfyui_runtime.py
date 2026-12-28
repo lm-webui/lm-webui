@@ -139,8 +139,7 @@ class ComfyUIRuntime:
         Deliberately minimal: ComfyUI picks CUDA/MPS automatically from the torch build, so
         the only things worth forcing are the CPU-only case and a low-VRAM hint. Adding
         `--force-fp16` (as the retired code did for every GPU) would break FP32-only models.
-
-        ponytail: a VRAM threshold, not a measurement — tune if users hit OOM on 6-8 GB cards.
+        The VRAM check is a threshold, not a measurement.
         """
         try:
             from app.hardware.detection import detect_gpu_cli

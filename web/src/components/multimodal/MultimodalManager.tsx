@@ -255,9 +255,6 @@ const MultimodalProvider: React.FC<MultimodalProviderProps> = ({ children }) => 
 
   // Get image context for a prompt (for multimodal chat)
   const getImageContextForPrompt = useCallback(async (conversationId: string, currentPrompt: string): Promise<string> => {
-    // For now, we'll implement a simple client-side version
-    // In a real implementation, this would call the backend
-    
     const conversationImages = state.conversationImages.filter(img => img.conversation_id === conversationId);
     
     if (conversationImages.length === 0) {

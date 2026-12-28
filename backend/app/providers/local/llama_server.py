@@ -480,7 +480,7 @@ def allocate_port(requested: int = 0, forbidden: Optional[set[int]] = None) -> i
             )
         _RESERVED_PORTS.add(port)
         return port
-    # ponytail: bind-0 then close leaves a tiny TOCTOU window; bind failure retries with a new port.
+    # Bind port 0 then close; a bind race retries with a new port.
     for _ in range(50):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind((_HOST, 0))

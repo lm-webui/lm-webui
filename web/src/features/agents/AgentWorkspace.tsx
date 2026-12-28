@@ -29,7 +29,6 @@ export default function AgentWorkspace() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [agent, setAgent] = useState("");
   const [tab, setTab] = useState("terminal");
-  // ponytail: rail collapses by default on mobile (init from width to avoid a flash).
   const [railOpen, setRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
 
   // Collapse the rail if the viewport shrinks to mobile (covers resize/rotation too).
@@ -170,7 +169,6 @@ export default function AgentWorkspace() {
 }
 
 /* ------------------------- Shared agent selector ------------------------- */
-// ponytail: one selector reused by Chat (new session) + Activity (view runs).
 function AgentSelector({ agents, agent, onSelect, size = "md" }: {
   agents: AgentInfo[]; agent: string; onSelect: (id: string) => void; size?: "sm" | "md";
 }) {
@@ -199,8 +197,6 @@ function AgentSelector({ agents, agent, onSelect, size = "md" }: {
 }
 
 /* ---------------------------- Activity tab ------------------------------ */
-// ponytail: live run (SSE) + run history for the selected agent. We render our spawned
-// process, not the agent's internal sub-agents; tokens are a chars/4 estimate.
 function useNow(active: boolean): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -504,7 +500,6 @@ function SessionRail({ agent, sessionId, sessions, onNew, onResume }: {
 }
 
 /* --------------------------- Profile right rail -------------------------- */
-// ponytail: the rail shows the selected agent's live telemetry (usage/context).
 function ProfileRail({ agent, active }: { agent: string; active: AgentInfo | undefined }) {
   if (!agent) {
     return (
