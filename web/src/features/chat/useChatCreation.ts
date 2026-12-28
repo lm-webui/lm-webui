@@ -15,7 +15,7 @@ const generateMessageId = (prefix: string = 'msg'): string => {
 function normalizeSources(raw: any[] = []) {
   return raw.map(normalizeSource);
 }
-function sourcesToFields(data: { context_used?: any; sources?: any[]; retrieved_images?: string[]; search_query?: string } = {}) {
+function sourcesToFields(data: { context_used?: any; sources?: any[]; retrieved_images?: string[]; search_query?: string; notices?: Array<{ kind: string; message: string }> } = {}) {
   const cu = data.context_used || {};
   const sources = normalizeSources(data.sources);
   const docCount = sources.filter(s => s.type === "document" || s.type === "image").length;
@@ -23,10 +23,10 @@ function sourcesToFields(data: { context_used?: any; sources?: any[]; retrieved_
     sources,
     retrievedImages: data.retrieved_images || [],
     context_used: cu,
-    searchUsed: !!cu.web_search,
     searchQuery: data.search_query || "",
     documentsReferenced: docCount,
     memoryUsed: !!cu.memory,
+    notices: data.notices || [],
   };
 }
 

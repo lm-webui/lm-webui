@@ -35,6 +35,7 @@ class FakeProvider:
         self.requests.append(req)
         yield ModelEvent.token("hello ")
         yield ModelEvent.token("world")
+        yield ModelEvent.done()
 
 
 @pytest.fixture
@@ -84,9 +85,20 @@ class TestPlainChat:
         assert "status" not in types
         assert _full_text(events) == "hello world"
         assert types[-1] == "complete"
+        assert types.count("complete") == 1  # provider's done is not forwarded twice
         # generation metadata emitted after streaming
         gens = [ev for ev in events if ev.type == "metadata" and ev.data and "generation" in ev.data]
         assert gens and gens[0].data["generation"]["output_tokens"] > 0
+
+    def test_memory_flag_reflects_injected_summary(self, harness, monkeypatch):
+        monkeypatch.setattr(
+            "app.memory.assemble",
+            lambda *a, **k: MemoryContext(summary="Earlier discussion about cats."),
+        )
+        events = _ask("what did we say about cats?")
+        assert _sources(events)["context_used"]["memory"] is True
+        prompt = "\n".join(m.get("content", "") for m in harness.provider.requests[0].messages)
+        assert "Earlier discussion about cats." in prompt
 
 
 class TestWebSearch:
@@ -141,9 +153,23 @@ class TestUrlFetch:
         assert stages == ["url_fetch"]
         src = _sources(events)
         assert src["sources"][0]["source"] == url
-        assert src["search_provider"] == "url_fetch"
+        assert src["sources"][0]["type"] == "url"
+        assert src["sources"][0]["provider"] == "url_fetch"
+        assert src["search_provider"] == ""          # url_fetch is not a web-search provider
+        assert src["context_used"]["web_search"] is False
         prompt = "\n".join(m.get("content", "") for m in harness.provider.requests[0].messages)
         assert "article body" in prompt
+
+    def test_failed_url_fetch_reports_notice(self, harness, monkeypatch):
+        async def empty_fetch(ctx):
+            return SearchResult()
+
+        monkeypatch.setitem(exec_registry._EXECUTORS, "url_fetch", empty_fetch)
+        events = _ask("read https://example.com/missing")
+        assert _full_text(events) == "hello world"
+        src = _sources(events)
+        assert src["sources"] == []
+        assert [n["kind"] for n in src["notices"]] == ["url_fetch_failed"]
 
 
 class TestVision:
@@ -158,9 +184,10 @@ class TestVision:
         events = _ask("what's in this image?", file_references=[ref])
         stages = [ev.data["stage"] for ev in events if ev.type == "status"]
         assert stages == ["vision"]
-        text = _full_text(events)
-        assert "Vision isn't ready" in text
-        assert text.endswith("hello world")
+        assert _full_text(events) == "hello world"
+        notices = _sources(events)["notices"]
+        assert [n["kind"] for n in notices] == ["vision_unavailable"]
+        assert "Vision isn't ready" in notices[0]["message"]
 
 
 class TestImageGeneration:
@@ -202,8 +229,10 @@ class TestVideoTranscript:
         assert src["context_used"]["audio"] is True
         assert src["sources"][0]["type"] == "transcript"
         assert src["sources"][0]["source"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-        prompt = "\n".join(m.get("content", "") for m in harness.provider.requests[0].messages)
-        assert "hello from the video" in prompt
+        msgs = harness.provider.requests[0].messages
+        assert msgs[0]["role"] == "system"
+        assert "hello from the video" in msgs[0]["content"]
+        assert sum(1 for m in msgs if m["role"] == "system") == 1
 
     def test_video_without_transcript_reports_limitation(self, harness, monkeypatch):
         from app.capabilities.results import TranscriptResult
@@ -215,10 +244,10 @@ class TestVideoTranscript:
         events = _ask("summarize https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         stages = [ev.data["stage"] for ev in events if ev.type == "status"]
         assert stages == ["transcribe"]
-        text = _full_text(events)
-        assert "Couldn't get a transcript" in text
-        assert text.endswith("hello world")
-        assert _sources(events)["context_used"]["audio"] is False
+        assert _full_text(events) == "hello world"
+        src = _sources(events)
+        assert src["context_used"]["audio"] is False
+        assert [n["kind"] for n in src["notices"]] == ["video_unavailable"]
 
 
 class TestComposition:
@@ -245,8 +274,11 @@ class TestComposition:
         src = _sources(events)
         assert src["context_used"]["rag"] is True
         assert src["context_used"]["web_search"] is True
+        web_rows = [r for r in src["sources"] if r["type"] == "web"]
+        assert web_rows and web_rows[0]["index"] == 3       # 2 document chunks numbered before it
         prompt = "\n".join(m.get("content", "") for m in harness.provider.requests[0].messages)
         assert "Revenue grew 20 percent" in prompt
+        assert "[3] Market news (https://news.example/x)" in prompt
         assert "market story" in prompt
 
     def test_vision_plus_web_search_plus_chat(self, harness, monkeypatch):
@@ -277,17 +309,32 @@ class TestComposition:
 
 
 class TestPartialFailure:
-    def test_search_failure_still_answers_without_fabricating_sources(self, harness, monkeypatch):
+    def test_search_failure_retries_once_then_reports_notice(self, harness, monkeypatch):
+        calls = []
+
         async def boom(ctx):
-            raise RuntimeError("search down")
+            calls.append(1)
+            raise RuntimeError("web search failed (duckduckgo): down")
 
         monkeypatch.setitem(exec_registry._EXECUTORS, "web_search", boom)
         events = _ask("what is the latest news about python 3.13?", webSearch=True)
         stages = [ev.data["stage"] for ev in events if ev.type == "status"]
         assert stages == ["search"]
-        text = _full_text(events)
-        assert "Web search returned no results" in text
-        assert text.endswith("hello world")
+        assert len(calls) == 2                       # initial attempt + 1 retry
+        assert _full_text(events) == "hello world"   # no warning text injected into the answer
         src = _sources(events)
         assert src["context_used"]["web_search"] is False
         assert src["sources"] == []
+        assert [n["kind"] for n in src["notices"]] == ["search_failed"]
+        assert "after retry" in src["notices"][0]["message"]
+
+    def test_empty_search_reports_notice(self, harness, monkeypatch):
+        async def nothing(ctx):
+            ctx.search_query = "python 3.13 news"
+            return SearchResult(query=ctx.search_query, provider="duckduckgo")
+
+        monkeypatch.setitem(exec_registry._EXECUTORS, "web_search", nothing)
+        events = _ask("what is the latest news about python 3.13?", webSearch=True)
+        notices = _sources(events)["notices"]
+        assert [n["kind"] for n in notices] == ["search_empty"]
+        assert "python 3.13 news" in notices[0]["message"]

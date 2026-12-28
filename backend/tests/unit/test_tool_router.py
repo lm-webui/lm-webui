@@ -63,11 +63,11 @@ class TestUrlAndVideoRouting:
 class TestRegistry:
     def test_registered_tools_have_definitions(self):
         for tool_id in ("web_search", "url_fetch", "video"):
-            tool = tool_registry.get_tool(tool_id)
+            tool = tool_registry.TOOLS.get(tool_id)
             assert tool is not None and tool.id == tool_id and tool.category
 
     def test_unknown_tool_lookup(self):
-        assert tool_registry.get_tool("browser") is None
+        assert tool_registry.TOOLS.get("browser") is None
 
     def test_tools_enabled_by_default(self):
         assert tool_registry.is_enabled("web_search") is True

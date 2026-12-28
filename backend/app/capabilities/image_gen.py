@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Optional
 
 from .base import CapabilityContext
 from .results import ImageGenResult

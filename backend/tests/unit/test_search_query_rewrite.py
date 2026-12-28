@@ -1,4 +1,4 @@
-"""Tests for the model-written search query (app.capabilities.search).
+"""Tests for the model-written search query (app.tools.web_search).
 
 Search used to build its query by stripping stopwords out of the sentence, which cannot
 reorder a comparison or resolve "what about the second one?". The query now comes from one
@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.capabilities.base import CapabilityContext
-from app.capabilities.search import _rewrite_query, _sanitize_query
+from app.search.query import sanitize_query as _sanitize_query
+from app.tools.web_search import _rewrite_query
 
 
 class FakeProvider:

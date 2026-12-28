@@ -145,11 +145,6 @@ function validateChatRequest(req: ChatRequest): void {
   }
 }
 
-export async function chatWithModel(req: ChatRequest): Promise<any> {
-  validateChatRequest(req);
-  return await _chatWithModel(req);
-}
-
 export interface StreamCallbacks {
   onToken?: (token: string) => void;
   onThinking?: (chunk: string) => void;
@@ -370,30 +365,6 @@ export async function saveAgentFile(agent: string, name: string, content: string
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content }),
   });
-}
-
-async function _chatWithModel(req: ChatRequest): Promise<string> {
-  // Create request - API keys will be retrieved from backend database
-  const requestWithKey = {
-    ...req,
-    api_key: req.api_key,
-  };
-
-
-  // Always use the non-streaming REST endpoint. For streaming, use WebSocket.
-  const response = await authFetch(`${API_BASE_URL}/api/chat`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestWithKey)
-  });
-
-  if (response.error) {
-    throw new Error(response.message || response.error);
-  }
-
-  return response;  // full object: { response, image_url?, conversation_id }
 }
 
 export async function searchQuery(query: string): Promise<Array<{title: string, link: string, snippet: string}>> {

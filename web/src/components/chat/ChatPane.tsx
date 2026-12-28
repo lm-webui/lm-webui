@@ -259,13 +259,13 @@ export default function ChatPane({
                   ...(m.generatedImageUrl ? { generatedImageUrl: m.generatedImageUrl } : {}),
                   ...(m.model ? { model: m.model } : {}),
                   ...(m.fileAttachments?.length ? { fileAttachments: m.fileAttachments } : {}),
-                  ...(m.searchUsed !== undefined ? { searchUsed: m.searchUsed } : {}),
                   ...(m.sources ? { sources: m.sources } : {}),
                   ...(m.retrievedImages ? { retrievedImages: m.retrievedImages } : {}),
                   ...(m.context_used ? { context_used: m.context_used } : {}),
                   ...(m.documentsReferenced !== undefined ? { documentsReferenced: m.documentsReferenced } : {}),
                   ...(m.memoryUsed !== undefined ? { memoryUsed: m.memoryUsed } : {}),
                   ...(m.searchQuery ? { searchQuery: m.searchQuery } : {}),
+                  ...(m.notices ? { notices: m.notices } : {}),
                   ...(m.citations ? { citations: m.citations } : {}),
                 }}
                 onRegenerate={handleRegenerate}
@@ -278,12 +278,7 @@ export default function ChatPane({
           {/* Loading indicator when LLM is generating response */}
           {isLoading && !conversation.messages.some((m) => m.isLoading) && (
             <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <LoadingMessage
-                showRawResponse={false}
-                isStreaming={false}
-                searchStatus={searchStatus}
-                isSearchEnabled={isSearchEnabled}
-              />
+              <LoadingMessage searchStatus={searchStatus} />
             </div>
           )}
 

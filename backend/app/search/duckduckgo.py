@@ -20,7 +20,8 @@ import html
 import requests
 from bs4 import BeautifulSoup
 
-from .base import SearchProvider, SearchResult
+from .base import SearchError, SearchProvider, SearchRequest, SearchResult
+from .query import finalize_query
 
 UA = "Mozilla/5.0"
 
@@ -34,18 +35,27 @@ def _ddgs_text(query: str, limit: int) -> list[dict]:
 class DuckDuckGoProvider(SearchProvider):
     name = "duckduckgo"
 
-    async def search(self, query: str, limit: int = 5) -> list[SearchResult]:
-        results = await self._via_ddgs(query, limit)
-        if results:
-            return results
-        return await self._via_scrape(query, limit)
+    async def search(self, req: SearchRequest) -> list[SearchResult]:
+        query = finalize_query(req.query)
+        if not query:
+            raise SearchError("duckduckgo: empty query")
+        ddgs_error = None
+        try:
+            rows = await self._via_ddgs(query, req.limit)
+        except Exception as exc:
+            ddgs_error = exc
+            rows = []
+        if rows:
+            return rows
+        try:
+            return await self._via_scrape(query, req.limit)
+        except SearchError:
+            if ddgs_error is not None:
+                raise SearchError(f"duckduckgo: ddgs and scrape both failed ({ddgs_error})") from ddgs_error
+            raise
 
     async def _via_ddgs(self, query: str, limit: int) -> list[SearchResult]:
-        """Primary path. Empty on any failure so the scrape gets its turn."""
-        try:
-            rows = await asyncio.to_thread(_ddgs_text, query, limit)
-        except Exception:
-            return []
+        rows = await asyncio.to_thread(_ddgs_text, query, limit)
         return [
             SearchResult(
                 title=r.get("title", "") or "",
@@ -56,7 +66,7 @@ class DuckDuckGoProvider(SearchProvider):
         ]
 
     async def _via_scrape(self, query: str, limit: int) -> list[SearchResult]:
-        """Fallback: scrape the HTML endpoint directly."""
+        """Fallback: scrape the HTML endpoint directly. Raises SearchError on transport/non-200."""
         try:
             # to_thread: requests is blocking and this is an async method — a bare call stalls the
             # whole event loop for up to the timeout.
@@ -67,10 +77,10 @@ class DuckDuckGoProvider(SearchProvider):
                 headers={"User-Agent": UA},
                 timeout=10,
             )
-        except Exception:
-            return []
+        except Exception as exc:
+            raise SearchError(f"duckduckgo: scrape connection error ({exc})") from exc
         if resp.status_code != 200:
-            return []
+            raise SearchError(f"duckduckgo: scrape returned status {resp.status_code}")
 
         # Parsed, not regexed: the markup is `<a rel="nofollow" class="result__a" href="…">`, and the
         # old pattern required `rel="nofollow"` to be immediately followed by `href=` — one added

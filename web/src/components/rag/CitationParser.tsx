@@ -50,7 +50,10 @@ export function CitationParser({ content, className, sources = [] }: CitationPar
 
   // Get source for citation number
   const getCitationSource = (citationNumber: number) => {
-    const messageSource = sources[citationNumber - 1];
+    // Web sources carry their prompt rank (`index`, offset past document chunks); documents
+    // fall back to positional order.
+    const messageSource =
+      sources.find((s: any) => s?.index === citationNumber) || sources[citationNumber - 1];
     if (messageSource) {
       return {
         ...messageSource,

@@ -4,14 +4,14 @@ Requires a Google Cloud API key and a Programmable Search Engine ID (cx).
 Both may come per-user (paired via the UI) or fall back to env:
   GOOGLE_SEARCH_API_KEY   (Google Cloud API key)
   GOOGLE_SEARCH_CX        (Programmable Search Engine / "cx" ID)
-Returns no results when the keys are unset or the call fails.
 """
 import asyncio
 import os
 
 import requests
 
-from .base import SearchProvider, SearchResult
+from .base import SearchError, SearchProvider, SearchRequest, SearchResult
+from .query import finalize_query
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_SEARCH_API_KEY", "")
 GOOGLE_CX = os.getenv("GOOGLE_SEARCH_CX", "")
@@ -32,24 +32,27 @@ def _get(api_key: str, cx: str, query: str, num: int) -> requests.Response:
 class GoogleSearchProvider(SearchProvider):
     name = "google_search"
 
-    async def search(self, query: str, limit: int = 5, api_key: str | None = None, cx: str | None = None) -> list[SearchResult]:
-        api_key = api_key or GOOGLE_API_KEY
-        cx = cx or GOOGLE_CX
+    async def search(self, req: SearchRequest) -> list[SearchResult]:
+        query = finalize_query(req.query)
+        if not query:
+            raise SearchError("google_search: empty query")
+        api_key = req.api_key or GOOGLE_API_KEY
+        cx = req.cx or GOOGLE_CX
         if not api_key or not cx:
-            return []
+            raise SearchError("google_search: API key / Search Engine ID (cx) not configured")
 
         try:
-            resp = await asyncio.to_thread(_get, api_key, cx, query, limit)
-        except Exception:
-            return []
+            resp = await asyncio.to_thread(_get, api_key, cx, query, req.limit)
+        except Exception as exc:
+            raise SearchError(f"google_search: connection error ({exc})") from exc
         if resp.status_code != 200:
-            return []
+            raise SearchError(f"google_search: returned status {resp.status_code}")
         try:
             data = resp.json() or {}
-        except ValueError:
-            return []
+        except ValueError as exc:
+            raise SearchError("google_search: returned non-JSON") from exc
         if not isinstance(data, dict):
-            return []
+            raise SearchError("google_search: unexpected response shape")
 
         results: list[SearchResult] = []
         for item in data.get("items") or []:
@@ -58,7 +61,7 @@ class GoogleSearchProvider(SearchProvider):
             if not url or not title:
                 continue
             results.append(SearchResult(title=title, url=url, snippet=(item.get("snippet") or "").strip()))
-            if len(results) >= limit:
+            if len(results) >= req.limit:
                 break
         return results
 

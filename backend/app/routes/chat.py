@@ -6,22 +6,17 @@ Implements: UI history ≠ LLM context ≠ Memory ≠ RAG
 
 from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import StreamingResponse
-from typing import Optional, List, Dict, Any
 import logging
-import json
 import asyncio
 
 from app.security.auth.dependencies import get_current_user
 from app.orchestrator.controller import get_orchestrator
 from app.chat.schemas import ChatRequest
 from app.chat.events import ModelEvent
-from app.chat.service import save_message
 from app.services.formatter import format_llm_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat")
-
-# ... (Helper functions like extract_file_issues_from_context, build_prompt etc can be removed if unused) ...
 
 @router.post("")
 async def chat_completion(
@@ -33,8 +28,7 @@ async def chat_completion(
     Single chat completion endpoint using Orchestrator (v2.0)
     """
     # Lazy load components from app state
-    # DEBUG: Log all received parameters
-    logger.debug(f"📡 Chat request received: {request}")
+    logger.debug(f"Chat request received: {request}")
     
     message = request.get("message", "")
     if not message:
@@ -82,11 +76,10 @@ async def chat_completion(
                 full_response += event.content
             elif event.type == "image" and event.data:
                 generated_image_url = event.data.get("image_url")
-            elif event.type == "metadata" and event.content:
-                if isinstance(event.content, dict):
-                    cid = event.content.get("conversation_id")
-                    if cid:
-                        actual_conversation_id = cid
+            elif event.type == "metadata" and event.data:
+                cid = event.data.get("conversation_id")
+                if cid:
+                    actual_conversation_id = cid
             elif event.type == "sources" and event.data:
                 sources_payload = event.data
             elif event.type == "error":
@@ -110,6 +103,10 @@ async def chat_completion(
             "context_used": sources_payload["context_used"],
             "sources": sources_payload["sources"],
             "retrieved_images": sources_payload["retrieved_images"],
+            "search_query": sources_payload.get("search_query", ""),
+            "search_provider": sources_payload.get("search_provider", ""),
+            "retrieved_at": sources_payload.get("retrieved_at", ""),
+            "notices": sources_payload.get("notices", []),
         }
         
     except ValueError as e:

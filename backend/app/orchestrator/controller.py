@@ -5,7 +5,7 @@ Coordinates chat flow: Session → Context → Generation → Persistence.
 import logging
 import asyncio
 import time
-from typing import AsyncGenerator, Optional, Dict, Any, List
+from typing import AsyncGenerator
 from app.providers.schemas import ModelEvent
 from app.providers.factory import ProviderFactory
 from app.database import get_db
@@ -210,40 +210,61 @@ class OrchestratorController:
             async for _ev in run_capabilities(exec_plan, ctx):
                 yield _ev
 
-            # Vision not ready → surface the concrete reason (not a generic message), then continue
-            # so the text question is still answered.
+            # User-facing notices ride in the sources event (rendered above the message, persisted
+            # in metadata) instead of warning tokens injected into the answer text.
+            notices = ctx.notices
             if exec_plan.vision and not getattr(ctx, "vision_ready", False) and getattr(ctx, "images", None):
                 reason = getattr(ctx, "vision_error", "") or (
                     "no vision model installed — download a vision bundle (main GGUF + mmproj) and set it "
                     "as your default vision model in Settings → Inference."
                 )
-                yield ModelEvent.token(
-                    f"⚠️ Vision isn't ready: {reason}\nYour message was answered without image analysis.\n\n"
-                )
+                notices.append({
+                    "kind": "vision_unavailable",
+                    "message": f"Vision isn't ready: {reason} Your message was answered without image analysis.",
+                })
 
             # Video planned but no transcript came back (captions absent + ASR unavailable/empty):
             # say so instead of silently answering as if the video had been read.
             if getattr(exec_plan, "transcribe", False) and not getattr(ctx, "transcript", ""):
-                yield ModelEvent.token(
-                    "⚠️ Couldn't get a transcript for that video (no captions and speech-to-text "
-                    "is unavailable or returned no text). Your message was answered without the "
-                    "video content.\n\n"
-                )
+                notices.append({
+                    "kind": "video_unavailable",
+                    "message": ("Couldn't get a transcript for that video (no captions and speech-to-text "
+                                "is unavailable or returned no text). Your message was answered without the "
+                                "video content."),
+                })
 
-            # Web search planned but no results (empty result, failure, or timeout): report the
-            # unavailability rather than pretending a search informed the answer.
+            # Web search planned but failed (after the engine's retry) or returned nothing: report
+            # the concrete outcome rather than pretending a search informed the answer.
             if exec_plan.search:
                 from app.capabilities.results import SearchResult
-                if not any(isinstance(r, SearchResult) and r.items for r in (ctx.results or [])):
-                    yield ModelEvent.token(
-                        "⚠️ Web search returned no results (search may be unavailable or "
-                        "misconfigured). Answering from the model's own knowledge.\n\n"
-                    )
+                from app.execution.task import TaskStatus
+                by_id = {r.task_id: r for r in (getattr(ctx, "execution_results", None) or [])}
+                search_run = by_id.get("web_search")
+                provider_name = getattr(ctx, "search_provider", "") or "web search"
+                if search_run is not None and search_run.status == TaskStatus.FAILED:
+                    notices.append({
+                        "kind": "search_failed",
+                        "message": f"Web search failed after retry ({provider_name}). "
+                                   "Answering without web results.",
+                    })
+                elif not any(isinstance(r, SearchResult) and r.items for r in (ctx.results or [])):
+                    q = getattr(ctx, "search_query", "")
+                    notices.append({
+                        "kind": "search_empty",
+                        "message": f"No web results for “{q}”." if q else "Web search returned no results.",
+                    })
 
-            # Use one source payload for both the live UI and persisted history.
-            sources_event = _build_sources_event(ctx)
-            sources_data = sources_event.data or {}
-            yield sources_event
+            # URL fetch planned but the page could not be read: say so instead of answering as if
+            # the page had been read.
+            if getattr(exec_plan, "url_fetch", False):
+                from app.capabilities.results import SearchResult
+                fetched = any(isinstance(r, SearchResult) and r.provider == "url_fetch" and r.items
+                              for r in (ctx.results or []))
+                if not fetched:
+                    notices.append({
+                        "kind": "url_fetch_failed",
+                        "message": "Couldn't read that webpage. Your message was answered without its content.",
+                    })
 
             # Load user inference preferences from DB
             try:
@@ -291,6 +312,7 @@ class OrchestratorController:
             # 4/5. Image-generation intent — invoke the shared image engine, yield the
             # result as an "image" event (chat renders it; Image Studio stays the owner).
             if exec_plan.diffusion:
+                yield _build_sources_event(ctx)
                 from app.capabilities.image_gen import execute as image_gen_execute
                 gen = await image_gen_execute(ctx)
                 if gen.image_url:
@@ -316,9 +338,18 @@ class OrchestratorController:
             ctx.api_key = get_user_api_key(user_id, provider_id or "")
             provider_to_use, req = await chat_execute(ctx)
 
+            # Build sources after prompt assembly so `context_used.memory` reflects whether a
+            # conversation summary was actually injected. One payload for UI and persisted history.
+            sources_event = _build_sources_event(ctx)
+            sources_data = sources_event.data or {}
+            yield sources_event
+
             response_content = ""
             try:
                 async for event in provider_to_use.stream(req):
+                    # typing/complete are emitted by this controller, not the provider.
+                    if event.type in ("typing", "complete"):
+                        continue
                     if event.type == "token" and event.content:
                         if first_token_at is None:
                             first_token_at = time.monotonic()
@@ -359,6 +390,7 @@ class OrchestratorController:
                         "search_query": sources_data.get("search_query", ""),
                         "search_provider": sources_data.get("search_provider", ""),
                         "retrieved_at": sources_data.get("retrieved_at", ""),
+                        "notices": sources_data.get("notices", []),
                         "generation": generation,
                     },
                     model=req.model,

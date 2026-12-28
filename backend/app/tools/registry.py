@@ -8,17 +8,10 @@ from .base import ToolDefinition
 logger = logging.getLogger(__name__)
 
 TOOLS: dict[str, ToolDefinition] = {
-    "web_search": ToolDefinition("web_search", "Web Search", "search",
-                                  "Search the web and read the top pages"),
-    "url_fetch": ToolDefinition("url_fetch", "URL Fetch", "fetch",
-                                "Fetch and read an explicit webpage URL"),
-    "video": ToolDefinition("video", "Video Transcript", "video",
-                            "Transcribe a linked YouTube video"),
+    "web_search": ToolDefinition("web_search", "search"),
+    "url_fetch": ToolDefinition("url_fetch", "fetch"),
+    "video": ToolDefinition("video", "video"),
 }
-
-
-def get_tool(tool_id: str) -> ToolDefinition | None:
-    return TOOLS.get(tool_id)
 
 
 def is_enabled(tool_id: str) -> bool:

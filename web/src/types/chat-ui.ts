@@ -19,7 +19,6 @@ export interface ChatMessage {
     mime?: string;
   }>;
   // Multimodal context attached by finalizeMessage (RAG/vision/web-search/transcript).
-  searchUsed?: boolean;
   sources?: any[];
   retrievedImages?: string[];
   context_used?: any;
@@ -27,6 +26,7 @@ export interface ChatMessage {
   memoryUsed?: boolean;
   searchQuery?: string;
   citations?: any[];
+  notices?: Array<{ kind: string; message: string }>;
 }
 
 export interface ChatConversation {

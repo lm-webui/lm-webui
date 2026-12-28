@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ExternalLink, FileText, ChevronRight } from "lucide-react";
+import { ExternalLink, ChevronRight, Globe } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ShimmerText } from "@/components/ui/shimmer";
 
@@ -19,7 +19,33 @@ export type SearchResult = {
   domain?: string | undefined;
   provider?: string | undefined;
   snippet?: string | undefined;
+  /** 1-based citation number ([n] in the answer maps to this row). */
+  index?: number | undefined;
 };
+
+const domainOf = (r: SearchResult): string => {
+  if (r.domain) return r.domain;
+  try { return new URL(r.source).hostname.replace(/^www\./, ""); } catch { return ""; }
+};
+
+// Site favicon via DuckDuckGo's icon service (no API key, no user identifier); Globe on failure.
+export function Favicon({ domain, className }: { domain?: string | undefined; className?: string }) {
+  const [failed, setFailed] = React.useState(false);
+  if (!domain || failed) {
+    return <Globe className={cn("h-4 w-4 shrink-0 text-muted-foreground", className)} />;
+  }
+  return (
+    <img
+      src={`https://icons.duckduckgo.com/ip3/${encodeURIComponent(domain)}.ico`}
+      alt=""
+      width={16}
+      height={16}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={cn("h-4 w-4 shrink-0 rounded-sm object-contain", className)}
+    />
+  );
+}
 
 export type SearchToolProps = {
   /** "searching" shows shimmer label; "done" shows result count. Default: "done". */
@@ -28,42 +54,27 @@ export type SearchToolProps = {
   query: string;
   /** Result rows — empty array (or omitted) hides the panel. */
   results?: SearchResult[];
-  /** Initial expand state when results exist. */
-  defaultOpen?: boolean;
-  /** Controlled expand state (pair with `onToggleExpand`). */
-  expanded?: boolean;
-  onToggleExpand?: () => void;
-  className?: string;
 };
 
 export const SearchTool = React.memo(function SearchTool({
   state = "done",
   query,
   results = [],
-  defaultOpen = false,
-  expanded,
-  onToggleExpand,
-  className,
 }: SearchToolProps) {
-  const isControlled = expanded !== undefined;
-  const [internalOpen, setInternalOpen] = React.useState(defaultOpen);
-  const isOpen = isControlled ? !!expanded : internalOpen;
+  const [isOpen, setOpen] = React.useState(false);
 
   const isAnimating = state === "searching";
   const totalResults = results.length;
   const expandable = totalResults > 0;
+  const domains = Array.from(new Set(results.map(domainOf).filter(Boolean))).slice(0, 5);
 
   const handleToggle = () => {
     if (!expandable) return;
-    if (isControlled) {
-      onToggleExpand?.();
-    } else {
-      setInternalOpen((v) => !v);
-    }
+    setOpen((v) => !v);
   };
 
   return (
-    <div className={cn("flex flex-col gap-2 w-full", className)}>
+    <div className="flex flex-col gap-2 w-full">
       <button
         type="button"
         onClick={handleToggle}
@@ -82,6 +93,17 @@ export const SearchTool = React.memo(function SearchTool({
               `Web search · ${totalResults} result${totalResults === 1 ? "" : "s"}`
             )}
           </span>
+          {expandable && domains.length > 0 && (
+            <span className="flex items-center -space-x-1 pl-1" aria-hidden="true">
+              {domains.map((d) => (
+                <Favicon
+                  key={d}
+                  domain={d}
+                  className="h-3.5 w-3.5 rounded-full bg-background ring-1 ring-border"
+                />
+              ))}
+            </span>
+          )}
         </div>
         {expandable && (
           <ChevronRight
@@ -103,7 +125,10 @@ export const SearchTool = React.memo(function SearchTool({
               {results.map((result, i) => {
                 const row = (
                   <>
-                    <FileText className="w-4 h-4 shrink-0 text-muted-foreground" />
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-muted-foreground">
+                      {result.index ?? i + 1}
+                    </span>
+                    <Favicon domain={domainOf(result)} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1 text-sm font-medium truncate">{result.title}{result.source && <ExternalLink className="h-3 w-3 shrink-0" />}</span>
                       <span className="block text-xs text-muted-foreground truncate">{result.domain || result.source}{result.date ? ` · ${result.date}` : ""}</span>

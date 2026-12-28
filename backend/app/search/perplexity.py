@@ -3,15 +3,15 @@
 Requires an API key:
   PERPLEXITY_API_KEY   (Perplexity API key, per-user via UI or env fallback)
   PERPLEXITY_MODEL     (optional, default "sonar")
-Returns no results when the key is unset or the call fails. Citations become
-SearchResults; if the answer has none, the answer text is returned as one result.
+Citations become SearchResults; if the answer has none, the answer text is returned as one result.
 """
 import asyncio
 import os
 
 import requests
 
-from .base import SearchProvider, SearchResult
+from .base import SearchError, SearchProvider, SearchRequest, SearchResult
+from .query import finalize_query
 
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 PERPLEXITY_MODEL = os.getenv("PERPLEXITY_MODEL", "sonar")
@@ -59,32 +59,35 @@ def _sources(data: dict) -> list[tuple[str, str]]:
 class PerplexityProvider(SearchProvider):
     name = "perplexity"
 
-    async def search(self, query: str, limit: int = 5, api_key: str | None = None) -> list[SearchResult]:
-        api_key = api_key or PERPLEXITY_API_KEY
+    async def search(self, req: SearchRequest) -> list[SearchResult]:
+        query = finalize_query(req.query)
+        if not query:
+            raise SearchError("perplexity: empty query")
+        api_key = req.api_key or PERPLEXITY_API_KEY
         if not api_key:
-            return []
+            raise SearchError("perplexity: API key not configured")
 
         try:
             resp = await asyncio.to_thread(_post, api_key, query, 300)
-        except Exception:
-            return []
+        except Exception as exc:
+            raise SearchError(f"perplexity: connection error ({exc})") from exc
         if resp.status_code != 200:
-            return []
+            raise SearchError(f"perplexity: returned status {resp.status_code}")
         try:
             data = resp.json() or {}
-        except ValueError:
-            return []
+        except ValueError as exc:
+            raise SearchError("perplexity: returned non-JSON") from exc
         if not isinstance(data, dict):
-            return []
+            raise SearchError("perplexity: unexpected response shape")
 
         results: list[SearchResult] = []
-        for title, url in _sources(data)[:limit]:
+        for title, url in _sources(data)[:req.limit]:
             title = (title or "").strip()
             url = (url or "").strip()
             if not url or not title:
                 continue
             results.append(SearchResult(title=title, url=url))
-            if len(results) >= limit:
+            if len(results) >= req.limit:
                 break
 
         # No citations — fall back to the answer text as one result. Not a SearchResult with a URL,

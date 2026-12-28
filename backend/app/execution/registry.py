@@ -10,10 +10,6 @@ def register(target: str, fn: Callable) -> None:
     _EXECUTORS[target] = fn
 
 
-def unregister(target: str) -> None:
-    _EXECUTORS.pop(target, None)
-
-
 def get_executor(target: str) -> Callable | None:
     if not _EXECUTORS:
         _load()

@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List
 
-from .intent_classifier import IntentRequest, IntentResult, ProcessingClass, classify, _is_image, IMG_SIGNAL_RE, has_live_hint
+from .intent_classifier import IntentRequest, ProcessingClass, classify, _is_image, IMG_SIGNAL_RE, has_live_hint
 
 
 @dataclass
@@ -30,7 +30,6 @@ class ExecutionPlan:
     diffusion: bool = False     # image generation
     transcribe: bool = False    # linked YouTube video → transcribe → summarize (Tool Router)
     processing_class: str = ""  # informational (DIRECT/LIVE/KNOWLEDGE/VISION/GENERATE)
-    background: List[str] = field(default_factory=list)  # post-answer jobs
 
 
 def _has_docs(refs: List[dict]) -> bool:

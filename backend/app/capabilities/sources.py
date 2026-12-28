@@ -49,17 +49,35 @@ def build_sources_event(ctx) -> ModelEvent:
                 sources.append({"title": ref.get("caption") or path or "Image", "type": "image",
                                 "snippet": ref.get("caption") or "", "source": path or ""})
         elif isinstance(r, SearchResult) and r.items:
-            context_used["web_search"] = True
-            search_query = r.query
-            search_provider = r.provider
-            retrieved_at = datetime.now(timezone.utc).isoformat()
-            for it in r.items[:10]:
+            is_fetch = r.provider == "url_fetch"
+            if not is_fetch:
+                context_used["web_search"] = True
+                # First non-fetch result owns the query/provider metadata (never last-writer-wins).
+                if not search_query:
+                    search_query = r.query
+                    search_provider = r.provider
+            if not retrieved_at:
+                retrieved_at = datetime.now(timezone.utc).isoformat()
+            base = 0
+            if not is_fetch:
+                try:
+                    base = int((getattr(ctx, "context_info", {}) or {}).get("search_index_offset", 0) or 0)
+                except (TypeError, ValueError):
+                    base = 0
+            for i, it in enumerate(r.items[:10], 1 + base):
                 url = it.get("url") or ""
                 title = it.get("title") or url or "Web result"
-                sources.append({"title": title, "type": "web", "snippet": it.get("snippet") or "", "source": url,
-                                "domain": urlparse(url).netloc.removeprefix("www."),
-                                "provider": search_provider, "retrieved_at": retrieved_at,
-                                "published_at": it.get("published_at") or it.get("date")})
+                text = it.get("snippet") or (it.get("content") or "" if is_fetch else "")
+                row = {"title": title, "type": "url" if is_fetch else "web",
+                       "snippet": text[:500], "source": url,
+                       "domain": urlparse(url).netloc.removeprefix("www."),
+                       "provider": r.provider or ("url_fetch" if is_fetch else search_provider),
+                       "retrieved_at": retrieved_at,
+                       "published_at": it.get("published_at") or it.get("date")}
+                if not is_fetch:
+                    # Rank within the search result — [n] in the answer maps to this row.
+                    row["index"] = i
+                sources.append(row)
         elif isinstance(r, VisionResult) and getattr(r, "ready", False):
             context_used["vision"] = True
             if r.text:
@@ -82,4 +100,5 @@ def build_sources_event(ctx) -> ModelEvent:
         "search_query": search_query,
         "search_provider": search_provider,
         "retrieved_at": retrieved_at,
+        "notices": list(getattr(ctx, "notices", None) or []),
     })

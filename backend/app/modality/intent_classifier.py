@@ -22,21 +22,9 @@ class ProcessingClass(str, Enum):
     INGEST = "INGEST"
 
 
-class KnowledgeScope(str, Enum):
-    MODEL = "MODEL"   # model's own knowledge
-    WEB = "WEB"       # live web
-    USER = "USER"     # user's documents / index
-
-
 @dataclass
 class IntentResult:
     processing_class: ProcessingClass = ProcessingClass.DIRECT
-    knowledge_scope: KnowledgeScope = KnowledgeScope.MODEL
-    requires_live_data: bool = False
-    requires_attachment: bool = False
-    confidence: float = 0.9
-    # hints kept for reference / debugging
-    matched_hint: Optional[str] = None
     # vision response mode: "direct" (VL answers) or "describe" (VL describes → selected LLM composes)
     vision_mode: str = "direct"
 
@@ -47,12 +35,8 @@ class IntentRequest:
     file_references: List[Any] = field(default_factory=list)
     web_search: bool = False
     image_mode: bool = False
-    url: str = ""
-    workspace: str = ""
 
 
-# Shared intent rule sets — reused by any capability, not just RAG.
-DIRECT_HINTS = ("translate", "rewrite", "explain in plain", "proofread", "draft", "write a")
 # Matched as plain substrings against the lowercased message (_has_hint), so every entry must be
 # unambiguous on its own. This list decides LIVE vs DIRECT — and ONLY the toggle-on case is ever
 # affected by that decision, because the planner refuses to search with the toggle off.
@@ -172,21 +156,21 @@ def classify(req: IntentRequest) -> IntentResult:
     # 1. VISION — image attachments / image mode.
     if req.image_mode or (has_image and not has_doc):
         return IntentResult(
-            ProcessingClass.VISION, KnowledgeScope.MODEL, matched_hint="image",
+            ProcessingClass.VISION,
             vision_mode="direct" if _is_simple_vision_query(message) else "describe",
         )
 
     # 2. GENERATE — image-generation intent.
     h = _has_hint(message, GENERATION_HINTS)
     if h:
-        return IntentResult(ProcessingClass.GENERATE, KnowledgeScope.MODEL, matched_hint=h)
+        return IntentResult(ProcessingClass.GENERATE)
 
     # 3. KNOWLEDGE — user documents attached or referenced.
     if has_doc:
-        return IntentResult(ProcessingClass.KNOWLEDGE, KnowledgeScope.USER, requires_attachment=True, matched_hint="document")
+        return IntentResult(ProcessingClass.KNOWLEDGE)
     h = _has_hint(message, DOCUMENT_HINTS)
     if h:
-        return IntentResult(ProcessingClass.KNOWLEDGE, KnowledgeScope.USER, matched_hint=h)
+        return IntentResult(ProcessingClass.KNOWLEDGE)
 
     # 4. LIVE — the message itself asks for something current.
     #    `req.web_search` is deliberately NOT consulted here. It is a permission, not a command:
@@ -194,8 +178,7 @@ def classify(req: IntentRequest) -> IntentResult:
     #    to three page fetches. Whether the toggle permits a search is decided in the planner.
     if has_live_hint(message):
         h = _has_hint(message, WEB_HINTS) or "down"
-        return IntentResult(ProcessingClass.LIVE, KnowledgeScope.WEB, requires_live_data=True,
-                            matched_hint=h)
+        return IntentResult(ProcessingClass.LIVE)
 
     # 5. DIRECT — general knowledge (model answers).
-    return IntentResult(ProcessingClass.DIRECT, KnowledgeScope.MODEL, matched_hint=None)
+    return IntentResult(ProcessingClass.DIRECT)

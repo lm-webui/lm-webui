@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import AsyncGenerator
 
 from app.chat.events import ModelEvent
@@ -72,18 +71,6 @@ def build_tasks(plan, ctx) -> list[ExecutionTask]:
     return tasks
 
 
-def _sources_of(output) -> list[dict]:
-    """Source provenance carried out of a task result (URLs/titles only)."""
-    items = getattr(output, "items", None)
-    if isinstance(items, list):
-        return [{"title": it.get("title") or it.get("url") or "", "url": it.get("url") or ""}
-                for it in items if isinstance(it, dict)]
-    url = getattr(output, "url", "")
-    if url:
-        return [{"title": getattr(output, "title", "") or url, "url": url}]
-    return []
-
-
 async def run_task(task: ExecutionTask, ctx) -> ExecutionResult:
     """Run one task through the lifecycle PENDING→VALIDATING→READY→RUNNING→outcome.
 
@@ -114,14 +101,13 @@ async def run_task(task: ExecutionTask, ctx) -> ExecutionResult:
             output = await asyncio.wait_for(coro, task.timeout) if task.timeout else await coro
             task.mark_duration()
             task.transition(TaskStatus.COMPLETED)
-            sources = _sources_of(output)
             logger.info(
                 "exec task=%s type=%s status=completed duration_ms=%s attempts=%d "
-                "request_id=%s conversation_id=%s sources=%d",
+                "request_id=%s conversation_id=%s",
                 task.id, task.type.value, task.duration_ms, attempt + 1,
-                getattr(ctx, "request_id", ""), getattr(ctx, "conversation_id", ""), len(sources),
+                getattr(ctx, "request_id", ""), getattr(ctx, "conversation_id", ""),
             )
-            return ExecutionResult(task.id, TaskStatus.COMPLETED, output=output, sources=sources,
+            return ExecutionResult(task.id, TaskStatus.COMPLETED, output=output,
                                    metadata={"duration_ms": task.duration_ms, "attempts": attempt + 1})
         except asyncio.CancelledError:
             task.mark_duration()
@@ -161,6 +147,7 @@ async def run(plan, ctx) -> AsyncGenerator[ModelEvent, None]:
     result order the prompt builder expects.
     """
     ctx.results = []
+    ctx.tool_inputs = getattr(plan, "tool_inputs", None) or {}
     tasks = build_tasks(plan, ctx)
     logger.info(
         "exec plan request_id=%s conversation_id=%s processing_class=%s steps=%s",

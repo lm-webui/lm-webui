@@ -128,12 +128,12 @@ interface MessageProps {
     timestamp: Date;
     isLoading?: boolean;
     model?: string;
-    searchUsed?: boolean;
       rawResponse?: string;
     generatedImageUrl?: string;
     type?: string;
     sources?: any[];
     searchQuery?: string;
+    notices?: Array<{ kind: string; message: string }>;
     citations?: Array<{ id: string; sourceId: string; text: string }>;
     retrievedImages?: string[];
     context_used?: any;
@@ -723,7 +723,6 @@ export function Message({
               isMobile={isMobile}
               copied={copied}
               onCopy={() => copyToClipboard(message.content)}
-              onEdit={() => {}}
               showRegenerate={false}
               showShare={false}
               showLike={false}
@@ -766,8 +765,6 @@ export function Message({
               isMobile={isMobile}
               copied={copied}
               onCopy={() => copyToClipboard(message.content)}
-              onLike={() => {}}
-              onDislike={() => {}}
               {...(onRegenerate ? { onRegenerate } : {})}
               {...(onAddToProject ? { onAddToProject } : {})}
               showEdit={false}

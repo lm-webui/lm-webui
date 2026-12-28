@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
 import { copyText } from "@/lib/clipboard"
-import { Copy, Check, Download, Play, ChevronDown, ChevronUp } from "lucide-react"
+import { Copy, Check, Download, ChevronDown, ChevronUp } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 
@@ -13,7 +13,6 @@ interface CodeBlockProps extends React.HTMLAttributes<HTMLDivElement> {
   language?: string | undefined
   showLineNumbers?: boolean
   showCopyButton?: boolean
-  showRunButton?: boolean
   showDownloadButton?: boolean
   maxHeight?: number
   collapsible?: boolean
@@ -48,7 +47,6 @@ const CodeBlock = React.forwardRef<HTMLDivElement, CodeBlockProps>(
     language,
     showLineNumbers = false,
     showCopyButton = true,
-    showRunButton = false,
     showDownloadButton = false,
     maxHeight,
     collapsible = false,
@@ -82,11 +80,8 @@ const CodeBlock = React.forwardRef<HTMLDivElement, CodeBlockProps>(
       URL.revokeObjectURL(url)
     }
 
-    const handleRun = () => {
-    }
-
     const highlightedContent = highlightSyntax(children, language)
-    const shouldShowHeader = language || showCopyButton || showRunButton || showDownloadButton
+    const shouldShowHeader = language || showCopyButton || showDownloadButton
 
     const codeContent = (
       <div className="code-block-scrollable">
@@ -124,12 +119,6 @@ const CodeBlock = React.forwardRef<HTMLDivElement, CodeBlockProps>(
         label: copied ? "Copied!" : "Copy",
         onClick: handleCopy,
         variant: (copied ? "default" : "ghost") as "default" | "ghost",
-      } : null,
-      showRunButton ? {
-        icon: Play,
-        label: "Run",
-        onClick: handleRun,
-        variant: "ghost" as const,
       } : null,
       showDownloadButton ? {
         icon: Download,

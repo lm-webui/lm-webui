@@ -1,6 +1,6 @@
 """Search provider registry. `get_search_provider(name)` returns a provider;
 unknown/missing engines fall back to the default (DuckDuckGo)."""
-from .base import SearchProvider, SearchResult
+from .base import SearchProvider
 from .duckduckgo import DuckDuckGoProvider
 from .searxng import SearXNGProvider
 from .google import GoogleSearchProvider

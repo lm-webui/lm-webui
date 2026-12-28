@@ -6,10 +6,7 @@ import { SearchTool } from "@/components/ui/search-tool";
 import { ShimmerText } from "@/components/ui/shimmer";
 
 interface LoadingMessageProps {
-  showRawResponse?: boolean;
-  isStreaming?: boolean;
   searchStatus?: { stage: string; message: string } | null | undefined;
-  isSearchEnabled?: boolean;
 }
 
 const STEPS = ["Thinking…", "Refining…", "Composing…"];
@@ -27,7 +24,6 @@ function stageIcon(message: string) {
 }
 
 export function LoadingMessage({
-  showRawResponse = false,
   searchStatus,
 }: LoadingMessageProps = {}) {
   const isMobile = useIsMobile();
@@ -81,9 +77,6 @@ export function LoadingMessage({
         <span className="text-sm truncate">
           <ShimmerText>{statusText}</ShimmerText>
         </span>
-        {showRawResponse && (
-          <span className="text-[.65rem] opacity-70">Raw Response Mode</span>
-        )}
       </div>
     </div>
   );

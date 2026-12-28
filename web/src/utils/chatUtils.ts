@@ -10,6 +10,7 @@ export const normalizeSource = (source: any, index = 0) => ({
   provider: source?.provider || '',
   publishedAt: source?.publishedAt || source?.published_at || '',
   retrievedAt: source?.retrievedAt || source?.retrieved_at || '',
+  ...(source?.index !== undefined ? { index: source.index } : {}),
 });
 
 export const normalizePersistedMessage = (msg: any): any => {
@@ -27,7 +28,6 @@ export const normalizePersistedMessage = (msg: any): any => {
     type: msg?.type,
     model: msg?.model || metadata.model,
     fileAttachments: msg?.fileAttachments || metadata.attachments || undefined,
-    searchUsed: msg?.searchUsed ?? msg?.search_used ?? !!contextUsed.web_search,
     searchQuery: msg?.searchQuery || msg?.search_query || metadata.search_query || '',
     sources: rawSources.map(normalizeSource),
     context_used: contextUsed,
@@ -35,6 +35,7 @@ export const normalizePersistedMessage = (msg: any): any => {
     documentsReferenced: msg?.documentsReferenced ?? !!contextUsed.rag,
     memoryUsed: msg?.memoryUsed ?? !!contextUsed.memory,
     citations: msg?.citations || metadata.citations || [],
+    notices: msg?.notices || metadata.notices || [],
   };
 };
 

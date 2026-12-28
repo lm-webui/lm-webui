@@ -27,7 +27,8 @@ export interface Message {
   timestamp: Date;
   isLoading?: boolean;
   model?: string;
-  searchUsed?: boolean;
+  searchQuery?: string;
+  notices?: Array<{ kind: string; message: string }>;
   rawResponse?: string;
   generatedImageUrl?: string;
   sources?: any[];
@@ -176,7 +177,14 @@ export class ChatService {
 
     let processedResponse = "";
     let generatedImageUrl: string | undefined;
-    let sourcesPayload: { context_used?: any; sources?: any[]; retrieved_images?: string[] } = {};
+    let sourcesPayload: {
+      context_used?: any;
+      sources?: any[];
+      retrieved_images?: string[];
+      search_query?: string;
+      search_provider?: string;
+      notices?: Array<{ kind: string; message: string }>;
+    } = {};
 
     if (isImageGenerationRequest) {
       try {
@@ -264,7 +272,8 @@ export class ChatService {
       sources: sourcesPayload.sources || [],
       retrievedImages: sourcesPayload.retrieved_images || [],
       context_used: contextUsed,
-      searchUsed: !!contextUsed.web_search,
+      searchQuery: sourcesPayload.search_query || "",
+      notices: sourcesPayload.notices || [],
       documentsReferenced: !!contextUsed.rag,
       memoryUsed: !!contextUsed.memory,
     } as Message;

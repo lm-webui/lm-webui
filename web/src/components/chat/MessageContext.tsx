@@ -2,7 +2,7 @@ import React from "react";
 import { Badge } from "@/components/ui/badge";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, ChevronUp, Brain, FileText, Clock, AudioLines, ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronUp, Brain, FileText, Clock, AudioLines, ExternalLink, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SearchTool, type SearchResult } from "@/components/ui/search-tool";
 
@@ -10,21 +10,22 @@ interface MessageContextProps {
   message: {
     id: string;
     role: "user" | "assistant";
-    searchUsed?: boolean;
     searchQuery?: string;
+    notices?: Array<{ kind: string; message: string }>;
     memoryUsed?: boolean;
     documentsReferenced?: number;
     context_used?: { audio?: boolean; memory?: boolean; rag?: boolean; web_search?: boolean };
     sources?: Array<{
       id: string;
       title: string;
-      type: "document" | "memory" | "web" | "image" | "vision" | "transcript";
+      type: "document" | "memory" | "web" | "url" | "image" | "vision" | "transcript";
       snippet?: string;
       source?: string;
       domain?: string;
       provider?: string;
       publishedAt?: string;
       retrievedAt?: string;
+      index?: number;
       page?: number;
       date?: Date;
     }>;
@@ -48,7 +49,7 @@ export function MessageContext({ message, isMobile }: MessageContextProps) {
   const otherSources = (message.sources || []).filter(s => s.type !== "web");
   const webResults: SearchResult[] = webSources.map(s => ({
     title: s.title, source: s.source || "", domain: s.domain, provider: s.provider,
-    date: s.publishedAt || s.retrievedAt, snippet: s.snippet,
+    date: s.publishedAt || s.retrievedAt, snippet: s.snippet, index: s.index,
   }));
 
   const contextBadges = [];
@@ -87,12 +88,26 @@ export function MessageContext({ message, isMobile }: MessageContextProps) {
     });
   }
 
-if (contextBadges.length === 0 && otherSources.length === 0 && webResults.length === 0) {
+  const notices = message.notices || [];
+
+  if (contextBadges.length === 0 && otherSources.length === 0 && webResults.length === 0 && notices.length === 0) {
     return null;
   }
 
   return (
     <div className="mb-3 space-y-2">
+      {/* Notices (search/webpage/tool outcomes) — persisted metadata, not answer text */}
+      {notices.length > 0 && (
+        <div className="space-y-1">
+          {notices.map((n, i) => (
+            <div key={i} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-px" />
+              <span>{n.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Context badges */}
       {contextBadges.length > 0 && (
         <div className="flex gap-1 flex-wrap">
@@ -219,7 +234,7 @@ function TranscriptOrSource({ source, index }: {
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1">
           <span className="text-sm font-medium truncate">{source.title}</span>
-          <Badge variant="secondary" className="text-xs">{source.type}</Badge>
+          <Badge variant="secondary" className="text-xs">{source.type === "url" ? "webpage" : source.type}</Badge>
         </div>
         {source.page && <div className="text-xs text-muted-foreground">Page {source.page}</div>}
         {source.date && (

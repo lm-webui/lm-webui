@@ -49,6 +49,14 @@ def _retrieved_image_uris(ctx: CapabilityContext) -> list[str]:
     return uris
 
 
+def _add_system_context(messages: list[dict], text: str) -> None:
+    """Append context to the leading system message (kept at index 0 for strict templates)."""
+    if messages and messages[0].get("role") == "system":
+        messages[0]["content"] = f"{messages[0]['content']}\n\n{text}"
+    else:
+        messages.insert(0, {"role": "system", "content": text})
+
+
 async def execute(ctx: CapabilityContext) -> Tuple[Any, GenerateRequest]:
     """Build messages from ctx.results + ctx and return (provider_to_use, GenerateRequest)."""
     ctx.messages = build_messages(
@@ -63,10 +71,7 @@ async def execute(ctx: CapabilityContext) -> Tuple[Any, GenerateRequest]:
     )
     # Linked-video transcript (YouTube summary) — inject as context so the LLM summarizes it.
     if getattr(ctx, "transcript", ""):
-        ctx.messages.append({
-            "role": "system",
-            "content": f"Transcript of the linked video:\n{ctx.transcript}",
-        })
+        _add_system_context(ctx.messages, f"Transcript of the linked video:\n{ctx.transcript}")
     # Two-stage vision: a bare "what's in this image" query → VL answers directly (one-stage).
     # Otherwise the VL describes the image and the selected text LLM composes the final answer.
     direct = ctx.vision_ready and getattr(ctx, "vision_mode", "direct") == "direct"
@@ -95,10 +100,10 @@ async def execute(ctx: CapabilityContext) -> Tuple[Any, GenerateRequest]:
                     retrieved, ctx.chat_request.message or "", user_id=ctx.user_id
                 )
                 if desc:
-                    ctx.messages.append({
-                        "role": "system",
-                        "content": f"Description of images retrieved from the user's files:\n{desc}",
-                    })
+                    _add_system_context(
+                        ctx.messages,
+                        f"Description of images retrieved from the user's files:\n{desc}",
+                    )
             except Exception as exc:
                 logger.warning("Retrieved-image vision describe failed: %s", exc)
 

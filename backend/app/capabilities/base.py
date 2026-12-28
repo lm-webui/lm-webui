@@ -1,11 +1,8 @@
 """Capability context + shared helpers for Smart-Modality execution."""
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -34,7 +31,6 @@ class CapabilityContext:
     images: Optional[List[str]] = None
     vision_model: str = ""
     vision_provider: Any = None
-    vision_provider_id: str = ""
     vision_ready: bool = False
     vision_mode: str = "direct"  # "direct" | "describe"
     vision_error: str = ""       # actionable reason vision isn't ready (if any)
@@ -42,6 +38,10 @@ class CapabilityContext:
     transcript: str = ""         # linked-video transcript (YouTube summary path)
     transcript_title: str = ""   # source video title (for surfacing the transcript card)
     transcript_url: str = ""     # source video URL (for linking)
+    tool_inputs: dict = field(default_factory=dict)  # Tool Router inputs keyed by tool id
+    search_query: str = ""       # query the web search ran (or attempted) with
+    search_provider: str = ""    # search engine id (duckduckgo, searxng, ...)
+    notices: List[dict] = field(default_factory=list)  # user-facing notices -> sources event
 
 
 def get_user_api_key(user_id: int, provider_id: str) -> str | None:

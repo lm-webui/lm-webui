@@ -7,7 +7,7 @@ Do not replace these fixtures with the real markup shape as it drifts — the fi
 """
 import pytest
 
-from app.search.base import SearchResult
+from app.search.base import SearchError, SearchRequest, SearchResult
 from app.search.duckduckgo import DuckDuckGoProvider
 
 # Trimmed from a live html.duckduckgo.com/html/ response. Note `class="result__a"` between `rel`
@@ -59,7 +59,7 @@ def _parse(monkeypatch, body):
     monkeypatch.setattr(ddg, "_ddgs_text", lambda q, limit: [])
     monkeypatch.setattr(ddg.requests, "post", lambda *a, **kw: _Resp(body))
     import asyncio
-    return asyncio.run(DuckDuckGoProvider().search("anything", limit=5))
+    return asyncio.run(DuckDuckGoProvider().search(SearchRequest("anything", limit=5)))
 
 
 def test_parses_current_markup(monkeypatch):
@@ -84,14 +84,15 @@ def _parse_status(monkeypatch, body, status):
     monkeypatch.setattr(ddg, "_ddgs_text", lambda q, limit: [])
     monkeypatch.setattr(ddg.requests, "post", lambda *a, **kw: _Resp(body, status))
     import asyncio
-    return asyncio.run(DuckDuckGoProvider().search("anything"))
+    return asyncio.run(DuckDuckGoProvider().search(SearchRequest("anything")))
 
 
-def test_non_200_is_empty(monkeypatch):
-    assert _parse_status(monkeypatch, DDG_HTML, 503) == []
+def test_non_200_raises_search_error(monkeypatch):
+    with pytest.raises(SearchError):
+        _parse_status(monkeypatch, DDG_HTML, 503)
 
 
-def test_transport_error_is_empty(monkeypatch):
+def test_transport_error_raises_search_error(monkeypatch):
     import app.search.duckduckgo as ddg
 
     def boom(*a, **kw):
@@ -100,7 +101,8 @@ def test_transport_error_is_empty(monkeypatch):
     monkeypatch.setattr(ddg, "_ddgs_text", lambda q, limit: [])
     monkeypatch.setattr(ddg.requests, "post", boom)
     import asyncio
-    assert asyncio.run(DuckDuckGoProvider().search("anything")) == []
+    with pytest.raises(SearchError):
+        asyncio.run(DuckDuckGoProvider().search(SearchRequest("anything")))
 
 
 # ── ddgs primary path + the fallback composition ──────────────────────────
@@ -116,7 +118,7 @@ def _via_ddgs(monkeypatch, rows):
     import app.search.duckduckgo as ddg
 
     monkeypatch.setattr(ddg, "_ddgs_text", lambda q, limit: rows)
-    return asyncio.run(DuckDuckGoProvider().search("anything"))
+    return asyncio.run(DuckDuckGoProvider().search(SearchRequest("anything")))
 
 
 def test_ddgs_rows_map_to_results(monkeypatch):
@@ -168,7 +170,7 @@ def _searxng(body, status=200, content_type="application/json"):
             return _json.loads(body)
 
     sx.requests.get = lambda *a, **kw: R()
-    return asyncio.run(SearXNGProvider().search("q", base_url="http://sx.test"))
+    return asyncio.run(SearXNGProvider().search(SearchRequest("q", base_url="http://sx.test")))
 
 
 def test_searxng_parses_json_results():
@@ -178,19 +180,21 @@ def test_searxng_parses_json_results():
     assert results[0].snippet == "snippet one"
 
 
-def test_searxng_json_disabled_returns_empty_not_raise():
-    """SearXNG ships with the JSON API off and answers 200 with HTML. `search` used to raise
-    ValueError here, which the caller swallowed into a silent empty result — the exact
-    silent-failure class that hid the DuckDuckGo bug."""
-    assert _searxng("<html><body>SearXNG</body></html>") == []
+def test_searxng_json_disabled_raises_with_hint():
+    """SearXNG ships with the JSON API off and answers 200 with HTML. The provider must raise
+    SearchError (not swallow it into empty) and name the fix in the message."""
+    with pytest.raises(SearchError, match="search.formats"):
+        _searxng("<html><body>SearXNG</body></html>")
 
 
-def test_searxng_non_dict_json_returns_empty():
-    assert _searxng("[1, 2, 3]") == []
+def test_searxng_non_dict_json_raises():
+    with pytest.raises(SearchError):
+        _searxng("[1, 2, 3]")
 
 
-def test_searxng_non_200_returns_empty():
-    assert _searxng(SEARXNG_JSON, status=503) == []
+def test_searxng_non_200_raises():
+    with pytest.raises(SearchError):
+        _searxng(SEARXNG_JSON, status=503)
 
 
 def test_searxng_respects_limit():
@@ -205,7 +209,7 @@ def test_searxng_respects_limit():
             return {"results": [{"url": f"https://e.com/{i}", "title": f"t{i}"} for i in range(10)]}
 
     sx.requests.get = lambda *a, **kw: R()
-    assert len(asyncio.run(SearXNGProvider().search("q", limit=3))) == 3
+    assert len(asyncio.run(SearXNGProvider().search(SearchRequest("q", limit=3)))) == 3
 
 
 # ── provider selection ────────────────────────────────────────────────────
@@ -240,7 +244,7 @@ def _google(body, status=200, api_key="k", cx="c"):
             return _json.loads(body)
 
     g.requests.get = lambda *a, **kw: R()
-    return asyncio.run(GoogleSearchProvider().search("q", api_key=api_key, cx=cx))
+    return asyncio.run(GoogleSearchProvider().search(SearchRequest("q", api_key=api_key, cx=cx)))
 
 
 def test_google_parses_items():
@@ -249,12 +253,14 @@ def test_google_parses_items():
     assert results[0].snippet == "google snippet"
 
 
-def test_google_without_keys_returns_empty():
-    assert _google(GOOGLE_JSON, api_key="", cx="") == []
+def test_google_without_keys_raises():
+    with pytest.raises(SearchError):
+        _google(GOOGLE_JSON, api_key="", cx="")
 
 
-def test_google_non_json_returns_empty_not_raise():
-    assert _google("<html>quota exceeded</html>") == []
+def test_google_non_json_raises():
+    with pytest.raises(SearchError):
+        _google("<html>quota exceeded</html>")
 
 
 # ── Perplexity ────────────────────────────────────────────────────────────
@@ -284,7 +290,7 @@ def _pplx(body, status=200, api_key="k"):
             return _json.loads(body)
 
     px.requests.post = lambda *a, **kw: R()
-    return asyncio.run(PerplexityProvider().search("q", api_key=api_key))
+    return asyncio.run(PerplexityProvider().search(SearchRequest("q", api_key=api_key)))
 
 
 def test_perplexity_parses_bare_url_citations():
@@ -307,12 +313,14 @@ def test_perplexity_falls_back_to_answer_text():
     assert "October 2024" in results[0].content
 
 
-def test_perplexity_without_key_returns_empty():
-    assert _pplx(PPLX_CITATIONS, api_key="") == []
+def test_perplexity_without_key_raises():
+    with pytest.raises(SearchError):
+        _pplx(PPLX_CITATIONS, api_key="")
 
 
-def test_perplexity_non_json_returns_empty_not_raise():
-    assert _pplx("<html>unauthorized</html>") == []
+def test_perplexity_non_json_raises():
+    with pytest.raises(SearchError):
+        _pplx("<html>unauthorized</html>")
 
 
 def test_searxng_probe_endpoint_requires_auth():
@@ -329,21 +337,21 @@ def test_searxng_probe_endpoint_requires_auth():
 # ── query hygiene ─────────────────────────────────────────────────────────
 
 def test_clean_query_strips_filler():
-    from app.capabilities.search import _clean_query
+    from app.search.query import clean_query as _clean_query
 
     assert _clean_query("can you search the web for the latest news about python 3.13?") \
         == "latest news python 3.13"
 
 
 def test_clean_query_keeps_url_intact():
-    from app.capabilities.search import _clean_query
+    from app.search.query import clean_query as _clean_query
 
     assert _clean_query("what is https://github.com/ggml-org/llama.cpp ?") \
         == "https://github.com/ggml-org/llama.cpp"
 
 
 def test_clean_query_falls_back_when_all_filler():
-    from app.capabilities.search import _clean_query
+    from app.search.query import clean_query as _clean_query
 
     # An empty query is always wrong — send the original instead.
     assert _clean_query("can you please tell me about the") == "can you please tell me about the"
@@ -353,7 +361,7 @@ def test_clean_query_keeps_lone_survivor():
     """Not a fallback case: one non-stopword token is a usable query. 'it'/'IT' stays out of the
     stopword list for exactly this reason — matching is case-insensitive, so stripping it would
     turn 'IT jobs' into 'jobs'."""
-    from app.capabilities.search import _clean_query
+    from app.search.query import clean_query as _clean_query
 
     assert _clean_query("what is it") == "it"
 

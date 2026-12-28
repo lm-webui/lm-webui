@@ -13,7 +13,6 @@ export interface Message {
   timestamp: Date;
   isLoading?: boolean;
   model?: string;
-  searchUsed?: boolean;
   rawResponse?: string;
   generatedImageUrl?: string;
   fileAttachments?: Array<{

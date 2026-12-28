@@ -237,9 +237,15 @@ async def execute(ctx: CapabilityContext) -> VisionResult:
         # GGUF/MLX would silently drop them — fall through to the local vision runtime instead.
         prov = _compat_provider(vc)
         if prov:
-            ctx.vision_provider_id = vc.provider
             ctx.vision_provider = prov
             ctx.vision_ready = True
+            if getattr(ctx, "vision_mode", "direct") == "describe":
+                desc = await _describe(prov, images, ctx.chat_request.message)
+                ctx.vision_description = desc
+                if desc:
+                    return VisionResult(images=images, provider=prov, ready=True, text=desc)
+                # Describe failed — fall back to direct so the image isn't dropped.
+                ctx.vision_mode = "direct"
             return VisionResult(images=images, provider=prov, ready=True)
 
         # Rec 3: don't spin up llama-server for a text-only FOLLOW-UP that merely inherited a
@@ -268,10 +274,9 @@ async def execute(ctx: CapabilityContext) -> VisionResult:
             ctx.vision_ready = False
             return VisionResult(images=images, provider=None, ready=False)
         else:
-            # Compat base, not the OpenAI vendor — see the note in _provide_provider above.
+            # Compat base, not the OpenAI vendor — see the note in _compat_provider above.
             from app.providers.remote.openai_compat import OpenAICompatProvider
             ctx.vision_provider = OpenAICompatProvider("vision", "Vision (llama-server)", vision_runtime.base_url)
-            ctx.vision_provider_id = "vision"
             ctx.vision_ready = True
             # Vision mode comes from the intent classifier (direct vs describe).
             ctx.vision_mode = getattr(ctx, "vision_mode", "direct")

@@ -32,14 +32,27 @@ def _retrieval_section(r: RetrievalResult) -> str:
     )
 
 
-def _search_section(r: SearchResult) -> str:
-    lines = [SEARCH_INTRO, SEARCH_HEADER]
-    for i, item in enumerate(r.items, 1):
+# Per-item body cap in the search section: 5 results × ~450 tokens stay inside
+# `rag.search_token_budget` (4000) without one long page evicting the rest of the section.
+_MAX_SEARCH_ITEM_CHARS = 1800
+
+
+def _clip_body(text: str) -> str:
+    if len(text) <= _MAX_SEARCH_ITEM_CHARS:
+        return text
+    return text[:_MAX_SEARCH_ITEM_CHARS].rstrip() + "…[truncated]"
+
+
+def _search_section(r: SearchResult, start: int = 0) -> str:
+    """`start` offsets the [n] numbering past chunks numbered earlier in the same context."""
+    from datetime import date
+    lines = [SEARCH_INTRO, f"Current date: {date.today().isoformat()}", SEARCH_HEADER]
+    for i, item in enumerate(r.items, 1 + start):
         title = item.get("title", "")
         url = item.get("url", "")
         # Page text when it was fetched, else the provider's snippet — never both, the section is
         # token-budgeted and the snippet only repeats the opening of the page.
-        text = item.get("content") or item.get("snippet") or ""
+        text = _clip_body(item.get("content") or item.get("snippet") or "")
         lines.append(f"[{i}] {title} ({url})\n{text}" if text else f"[{i}] {title} ({url})")
     return "\n".join(lines)
 
@@ -54,7 +67,7 @@ def _trim(sections: List[str], budget: int) -> List[str]:
 
     The section that overflows is TRUNCATED, not dropped. Dropping it was silent and total: web
     search fetches up to three pages of up to 12k chars each (`search.fetch.MAX_CHARS`) — ~9k tokens
-    — against this budget's 2000, so the entire search section was discarded before the prompt. The
+    — against the default budget, so the entire search section was discarded before the prompt. The
     model then had no web context, no `SEARCH_INTRO`, and reported "I cannot search the web" while
     the search had in fact run and returned results. Partial context is worth far more than none.
 
@@ -97,30 +110,54 @@ def build_messages(
     recent messages) to `history_token_budget`, and the current user message is always kept.
 
     History is injected on every turn — the budget is the only limiter. Pass `info` to receive
-    what was injected (currently `{"memory": bool}`) without re-querying for it.
+    what was injected (`memory`, `search_index_offset`) without re-querying for it.
     """
     from app.memory import assemble
     from app.core.config_manager import get_config
     try:
         ctx_budget = get_config().rag.context_token_budget
+        search_budget = getattr(get_config().rag, "search_token_budget", 4000)
         hist_budget = get_config().rag.history_token_budget
     except Exception:
-        ctx_budget, hist_budget = 2000, 4000
+        ctx_budget, search_budget, hist_budget = 2000, 4000, 4000
 
-    # 1. Capability results → bounded context.
+    # 1. Capability results → bounded context. Web search has its own pool so RAG/file context
+    #    can never starve it (it runs last, so a shared rolling budget always cut it first).
     sections = []
+    search_sections = []
+    numbered = 0                                   # [n] items already numbered in `sections`
+    search_offset = 0
     for r in results:
         if isinstance(r, FileResult) and r.text:
             sections.append(_file_section(r))
         elif isinstance(r, RetrievalResult) and r.chunks:
             sections.append(_retrieval_section(r))
+            numbered += len(r.chunks)
         elif isinstance(r, MultimodalResult) and (r.text_chunks or r.image_refs):
             sections.append(_multimodal_section(r))
+            numbered += len(r.text_chunks or [])
         elif isinstance(r, SearchResult) and r.items:
-            sections.append(_search_section(r))
+            # Search numbering continues past document chunks so [n] is unambiguous in the prompt
+            # (the sources event reads the same offset from `info` to tag web rows for citations).
+            if not search_sections:
+                search_offset = numbered
+            search_sections.append(_search_section(r, start=numbered))
+            numbered += len(r.items)
         elif isinstance(r, VisionResult) and r.text:
             sections.append(_vision_section(r))
-    context = "\n\n".join(_trim(sections, ctx_budget))
+    if info is not None and search_sections:
+        info["search_index_offset"] = search_offset
+    other_need = sum(_approx_tokens(s) for s in sections)
+    search_need = sum(_approx_tokens(s) for s in search_sections)
+    total = ctx_budget + search_budget
+    other_cap, search_cap = ctx_budget, search_budget
+    if other_need <= ctx_budget and search_need > search_budget:
+        search_cap = total - other_need          # unused context budget rolls into search
+    elif search_need <= search_budget and other_need > ctx_budget:
+        other_cap = total - search_need          # unused search budget rolls into context
+    context = "\n\n".join(
+        _trim(sections, other_cap) + _trim(search_sections, search_cap)
+    )
 
     from app.core.prompts import DEFAULT_SYSTEM_PROMPT
     system_prompt = system_prompt or DEFAULT_SYSTEM_PROMPT

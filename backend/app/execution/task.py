@@ -43,7 +43,6 @@ class ExecutionTask:
     stage: str = ""                  # SSE status stage (ModelEvent.status)
     message: str = ""                # SSE status message
     input: dict = field(default_factory=dict)
-    metadata: dict = field(default_factory=dict)
     timeout: float | None = None     # seconds; None = no timeout (local runtimes / ASR can be slow)
     retries: int = 0                 # extra attempts after a raised failure (idempotent tools only)
     status: TaskStatus = TaskStatus.PENDING
@@ -71,6 +70,5 @@ class ExecutionResult:
     task_id: str
     status: TaskStatus
     output: Any = None
-    sources: list = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
     error: str | None = None

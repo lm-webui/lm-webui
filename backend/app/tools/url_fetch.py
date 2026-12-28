@@ -39,10 +39,7 @@ async def execute(ctx: CapabilityContext) -> SearchResult:
         text = ""
     if not text:
         logger.warning("URL fetch failed: %s", url)
-        return SearchResult(
-            items=[{"title": url, "url": url,
-                    "snippet": f"Could not fetch content from {url}", "content": ""}],
-            query=url, provider="url_fetch")
+        return SearchResult()
     return SearchResult(
         items=[{"title": url, "url": url, "snippet": "", "content": text}],
         query=url, provider="url_fetch")

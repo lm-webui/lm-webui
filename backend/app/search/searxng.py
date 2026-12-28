@@ -9,7 +9,8 @@ import os
 
 import requests
 
-from .base import SearchProvider, SearchResult
+from .base import SearchError, SearchProvider, SearchRequest, SearchResult
+from .query import finalize_query
 
 logger = logging.getLogger(__name__)
 
@@ -31,27 +32,29 @@ def _probe(base_url: str, query: str) -> requests.Response:
 class SearXNGProvider(SearchProvider):
     name = "searxng"
 
-    async def search(self, query: str, limit: int = 5, base_url: str | None = None) -> list[SearchResult]:
-        base_url = (base_url or SEARXNG_URL).rstrip("/")
+    async def search(self, req: SearchRequest) -> list[SearchResult]:
+        query = finalize_query(req.query)
+        if not query:
+            raise SearchError("searxng: empty query")
+        base_url = (req.base_url or SEARXNG_URL).rstrip("/")
         try:
             # to_thread: requests is blocking and this is an async method — a bare call stalls the
             # whole event loop for up to the timeout.
             resp = await asyncio.to_thread(_probe, base_url, query)
-        except Exception:
-            return []
+        except Exception as exc:
+            raise SearchError(f"searxng: connection error ({exc})") from exc
         if resp.status_code != 200:
-            return []
+            raise SearchError(f"searxng: returned status {resp.status_code}")
         try:
             data = resp.json()
-        except ValueError:
+        except ValueError as exc:
             # SearXNG ships with search.formats unset, i.e. the JSON API OFF — it then answers 200
-            # with an HTML page. Raising here would be swallowed upstream into a silent empty
-            # result; log the one line that names the fix and return empty deliberately.
-            logger.warning("SearXNG at %s did not return JSON — enable search.formats: [\"json\"]",
-                           base_url)
-            return []
+            # with an HTML page. Name the fix in the error so the notice is actionable.
+            raise SearchError(
+                f"searxng at {base_url} did not return JSON — enable search.formats: [\"json\"]"
+            ) from exc
         if not isinstance(data, dict):
-            return []
+            raise SearchError("searxng: unexpected response shape")
 
         results: list[SearchResult] = []
         for item in data.get("results") or []:
@@ -60,7 +63,7 @@ class SearXNGProvider(SearchProvider):
             if not url or not title:
                 continue
             results.append(SearchResult(title=title, url=url, snippet=(item.get("content") or "").strip()))
-            if len(results) >= limit:
+            if len(results) >= req.limit:
                 break
         return results
 
